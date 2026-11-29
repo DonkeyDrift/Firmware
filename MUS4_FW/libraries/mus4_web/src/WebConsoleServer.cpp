@@ -19,6 +19,7 @@
 #include "WifiIdentity.h"
 #include "WifiManager.h"
 #include "WifiOta.h"
+#include "FirmwareUpdater.h"
 #include "WifiStaConfig.h"
 #include "WifiStaHistory.h"
 #include "DriftAssist.h"
@@ -1670,6 +1671,8 @@ static void handleWifiWebSwitchSlot()
         recordWifiWebHandlerDt(startedMs, wifiWebHttpMaxDtMs);
         return;
     }
+    // 手动切槽优先：让后台一键更新干净让位（中止下载/清暂存与待装标志）
+    mus4update::noteManualOverride();
     const esp_partition_t* other = otherOtaAppPartition();
     String kind = identifyOtaPartitionKind(other); // 切换前实时扫，不用缓存
     s_otherSlotKindCached = false;                 // 扫描结果可能比缓存新，顺手失效
@@ -1691,6 +1694,132 @@ static void handleWifiWebSwitchSlot()
     recordWifiWebHandlerDt(startedMs, wifiWebHttpMaxDtMs);
     delay(100);
     ESP.restart();
+}
+
+// ---------------------------------------------------------------------------
+// 一键固件更新（mus4_update）：状态查询 / 立即检查 / 重启安装 / 渠道切换
+//
+// 交互模型（对齐 gym-donkeycar simulator_updater 的分阶段更新）：后台任务自动
+// 查新并下载暂存；安装必须用户显式触发（本组 API），或断电重启后由开机时的
+// consumePendingBootInstall() 自动完成。渠道 stable / beta 持久化于 NVS。
+// ---------------------------------------------------------------------------
+
+static const char* firmwareUpdateStateText(mus4update::UpdState state)
+{
+    switch (state) {
+        case mus4update::UPD_CHECKING: return "checking";
+        case mus4update::UPD_AVAILABLE: return "available";
+        case mus4update::UPD_DOWNLOADING: return "downloading";
+        case mus4update::UPD_STAGED: return "staged";
+        case mus4update::UPD_ERROR: return "error";
+        case mus4update::UPD_IDLE: return "idle";
+    }
+    return "idle";
+}
+
+static void handleWifiWebUpdateStatus()
+{
+    unsigned long startedMs = millis();
+    sendWifiWebApiHeaders();
+    mus4update::UpdStatus st = mus4update::getFirmwareUpdateStatus();
+    String json;
+    json.reserve(160);
+    json = "{\"current\":\"";
+    json += MUS4_FIRMWARE_VERSION;
+    json += "\",\"state\":\"";
+    json += firmwareUpdateStateText(st.state);
+    json += "\",\"percent\":";
+    json += st.percent;
+    json += ",\"latest\":\"";
+    json += st.latestTag;
+    json += "\",\"staged\":\"";
+    json += st.stagedTag;
+    json += "\",\"channel\":\"";
+    json += mus4update::updateChannelName();
+    json += "\",\"error\":\"";
+    json += st.error;
+    json += "\"}";
+    wifiWebSendGuardedString(200, "application/json", json);
+    recordWifiWebHandlerDt(startedMs, wifiWebHttpMaxDtMs);
+}
+
+static void handleWifiWebUpdateCheck()
+{
+    unsigned long startedMs = millis();
+    sendWifiWebApiHeaders();
+    if (!isWifiWebUpdateAuthOk()) {
+        wifiWebServer.send(401, "text/plain", "NACK:AUTH_REQUIRED\n");
+        recordWifiWebHandlerDt(startedMs, wifiWebHttpMaxDtMs);
+        return;
+    }
+    mus4update::requestFirmwareUpdateCheck();
+    wifiWebSendGuardedString(200, "application/json", "{\"started\":true}");
+    recordWifiWebHandlerDt(startedMs, wifiWebHttpMaxDtMs);
+}
+
+// 重启安装：切换启动标志到暂存镜像并重启（用户显式点击；断电重启的自动
+// 安装路径在 MUS4_FW.ino setup 的 consumePendingBootInstall()）。与手动
+// OTA / 切槽同款鉴权；重启前强制 Park Locked 保证输出安全态。
+static void handleWifiWebUpdateInstall()
+{
+    unsigned long startedMs = millis();
+    sendWifiWebApiHeaders();
+    if (!isWifiWebUpdateAuthOk()) {
+        wifiWebServer.send(401, "text/plain", "NACK:AUTH_REQUIRED\n");
+        recordWifiWebHandlerDt(startedMs, wifiWebHttpMaxDtMs);
+        return;
+    }
+    if (!mus4update::hasStagedFirmwareUpdate()) {
+        wifiWebServer.send(409, "text/plain", "NACK:NO_STAGED_UPDATE\n");
+        recordWifiWebHandlerDt(startedMs, wifiWebHttpMaxDtMs);
+        return;
+    }
+    os.parkGuardActive = true;
+    forceWifiOtaParkLocked();
+    if (!mus4update::applyStagedFirmwareInstall()) {
+        os.parkGuardActive = false;
+        wifiWebServer.send(500, "text/plain", "NACK:INSTALL_FAILED\n");
+        recordWifiWebHandlerDt(startedMs, wifiWebHttpMaxDtMs);
+        return;
+    }
+    wifiWebServer.send(200, "text/plain", "ACK:REBOOTING\n");
+    recordWifiWebHandlerDt(startedMs, wifiWebHttpMaxDtMs);
+    delay(100);
+    ESP.restart();
+}
+
+static void handleWifiWebUpdateChannelGet()
+{
+    unsigned long startedMs = millis();
+    sendWifiWebApiHeaders();
+    String json = "{\"channel\":\"";
+    json += mus4update::updateChannelName();
+    json += "\"}";
+    wifiWebSendGuardedString(200, "application/json", json);
+    recordWifiWebHandlerDt(startedMs, wifiWebHttpMaxDtMs);
+}
+
+static void handleWifiWebUpdateChannelSet()
+{
+    unsigned long startedMs = millis();
+    sendWifiWebApiHeaders();
+    if (!wifiWebServer.hasArg("channel")) {
+        wifiWebServer.send(400, "application/json", "{\"error\":\"invalid_value\"}");
+        recordWifiWebHandlerDt(startedMs, wifiWebHttpMaxDtMs);
+        return;
+    }
+    String channel = wifiWebServer.arg("channel");
+    if (!mus4update::saveUpdateChannelPreference(channel.c_str())) {
+        wifiWebServer.send(400, "application/json", "{\"error\":\"invalid_value\"}");
+        recordWifiWebHandlerDt(startedMs, wifiWebHttpMaxDtMs);
+        return;
+    }
+    // 渠道切换成功后后台任务会立即重新检查；顺带返回当前渠道供前端确认
+    String json = "{\"saved\":true,\"channel\":\"";
+    json += mus4update::updateChannelName();
+    json += "\"}";
+    wifiWebSendGuardedString(200, "application/json", json);
+    recordWifiWebHandlerDt(startedMs, wifiWebHttpMaxDtMs);
 }
 
 static void handleWifiWebUpdateGet()
@@ -1758,6 +1887,9 @@ static void handleWifiWebUpdateUpload()
         // 鉴权通过才计为一次真实上传：POST 完成处理器据此拒绝空 POST 重启。
         s_wifiWebUpdateStarted = true;
         s_lastOtaActivityMs = millis();
+        // 手动 OTA 优先：后台一键更新若有下载/暂存，先干净让位（最多等 2s）。
+        // 手动上传会改写对面槽位，staged 镜像与 NVS 待装标志一并作废。
+        mus4update::noteManualOverride();
         // 补种模式（?boot=0）：镜像写入对面槽位但不切换启动、不重启
         s_otaSeedNoBoot = wifiWebServer.hasArg("boot") && wifiWebServer.arg("boot") == "0";
         // 上传会改写对面槽位内容，槽位身份缓存作废
@@ -1960,6 +2092,11 @@ void setupWebConsoleServer()
     wifiWebServer.on("/api/status", HTTP_GET, handleWifiWebStatus);
     wifiWebServer.on("/api/slot-info", HTTP_GET, handleWifiWebSlotInfo);
     wifiWebServer.on("/api/switch-slot", HTTP_POST, handleWifiWebSwitchSlot);
+    wifiWebServer.on("/api/update-status", HTTP_GET, handleWifiWebUpdateStatus);
+    wifiWebServer.on("/api/update-check", HTTP_POST, handleWifiWebUpdateCheck);
+    wifiWebServer.on("/api/update-install", HTTP_POST, handleWifiWebUpdateInstall);
+    wifiWebServer.on("/api/update-channel", HTTP_GET, handleWifiWebUpdateChannelGet);
+    wifiWebServer.on("/api/update-channel", HTTP_POST, handleWifiWebUpdateChannelSet);
     wifiWebServer.on("/api/cmd", HTTP_POST, handleWifiWebCommand);
     wifiWebServer.on("/api/devmode", HTTP_GET, handleWifiWebDevMode);
     wifiWebServer.on("/api/devmode", HTTP_POST, handleWifiWebDevModeSet);

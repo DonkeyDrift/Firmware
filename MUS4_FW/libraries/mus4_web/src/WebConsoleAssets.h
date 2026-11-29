@@ -26,6 +26,35 @@ input[type=range]{accent-color:var(--accentFill)}
 html[data-theme="light"] .scanPopover{color:var(--popInk);box-shadow:var(--scanShadow)}
 </style>
 <style>
+/* 一键固件更新：顶栏下载按钮（小图标 ⇆ 椭圆进度/安装胶囊）与设置页渠道行 */
+.updBtn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;min-width:32px;width:32px;padding:0;border-radius:9999px;background:var(--card);border:1px solid var(--line2);box-shadow:inset 0 0 0 1px var(--line);color:var(--inkPill);font-size:12px;font-weight:600;cursor:pointer;overflow:hidden;white-space:nowrap;transition:width .28s var(--ease),color .15s var(--ease),border-color .15s var(--ease),box-shadow .15s var(--ease),background-color .15s var(--ease)}
+.updBtn:hover{color:var(--accent);border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.updBtn.hiddenState{display:none}
+.updBtn .updTxt{display:none;max-width:220px}
+.updBtn .updPct{display:none;font-variant-numeric:tabular-nums}
+.updBtn.expanded{width:auto;padding:0 14px}
+.updBtn.expanded .updTxt,.updBtn.expanded .updPct{display:inline}
+.updBtn .updIco{flex:0 0 auto}
+.updBtn.dl{color:var(--accent);border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.updBtn.dl .updIco{animation:updPulse 1.2s infinite}
+.updBtn.staged{background:var(--accentSoft2);border-color:var(--accentFill);box-shadow:inset 0 0 0 1px var(--accentFill);color:var(--accentFill)}
+.updBtn.staged:hover{background:var(--accentFill);color:var(--onAccent)}
+.updBtn.err{color:var(--bad);border-color:var(--bad);box-shadow:inset 0 0 0 1px var(--bad)}
+.updBtn.checking .updIco{display:none}
+.updBtn .updSpin{display:none;width:14px;height:14px;flex:0 0 auto;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:spin 1s linear infinite}
+.updBtn.checking .updSpin{display:inline-block}
+.updBtn.busy{opacity:.6;pointer-events:none}
+@keyframes updPulse{50%{opacity:.35}}
+.updChannel{display:inline-flex;align-items:stretch;border:1px solid var(--line3);border-radius:9999px;overflow:hidden}
+.updChannel button{border:none;border-radius:0;box-shadow:none;min-height:0;padding:7px 16px;font-size:12px;font-weight:600;background:var(--control);color:var(--ink3)}
+.updChannel button:hover{background:var(--controlHover);color:var(--ink)}
+.updChannel button.active{background:var(--accentFill);color:var(--onAccent);font-weight:800}
+.updChannel button.active:hover{background:var(--accentHi);color:var(--onAccent)}
+.updVerInfo{color:var(--ink3);font-size:12px;font-variant-numeric:tabular-nums}
+.updVerInfo:empty{display:none}
+@media (max-width:820px){#updBtn{order:3}}
+</style>
+<style>
 .settingsView{display:none}
 body.settings .settingsView{display:block}
 body.settings .grid,body.wifi .grid{display:block}
@@ -82,10 +111,11 @@ body.wifi #wifiStaModal .dialog{margin:0 0 14px;border-top:none;border-radius:0 
 </head>
 <body>
 <script>try{var _q=location.search,_b=document.body;_b.classList.add('preinit');if(_q.indexOf('embedded=1')>=0)_b.classList.add('embedded');if(_q.indexOf('settings=1')>=0)_b.classList.add('settings');if(_q.indexOf('wifi=1')>=0)_b.classList.add('wifi');setTimeout(function(){_b.classList.remove('preinit')},2000)}catch(e){try{document.body.classList.remove('preinit')}catch(_e){}}</script>
-<div class="headerRow"><a class="logoLink" href="https://www.donkeydrift.com" target="_blank" rel="noopener"><img class="headerLogo" src="/favicon.png" alt="Drifter Console"></a><h1><a class="titleLink" href="https://www.donkeydrift.com" target="_blank" rel="noopener" data-i18n="app.title">Drifter Console</a></h1><span class="navLinks"><a class="navTab" data-i18n="button.enterDonkey" id="enterDonkeyBtn" href="http://192.168.3.41:8090/" target="_blank" rel="noopener">Donkey</a><a class="navTab" data-i18n="button.enterDonkeyDrifter" id="enterDonkeyDrifterBtn" href="http://192.168.3.41:8090/launch/drive" target="_blank" rel="noopener">DonkeyDrifter</a><button type="button" class="navTabWeak" id="openKimiCodeWebBtn" onclick="openKimiCodeWeb()"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path><path d="M20 3v4"></path><path d="M22 5h-4"></path><path d="M4 17v2"></path><path d="M5 18H3"></path></svg><span data-i18n="button.openKimiCodeWeb">Kimi Code Web</span></button><button type="button" class="navTabWeak" id="openZCodeBtn" onclick="openZCode()" ondblclick="editZCodeUrl()" title="单击打开 ZCode 远程控制（自动复制链接），双击更新链接" data-i18n-title="zcode.remoteHint"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 16 4-4-4-4"></path><path d="m6 8-4 4 4 4"></path><path d="m14.5 4-5 16"></path></svg><span data-i18n="button.openZCode">ZCode</span></button><button type="button" class="navTabWeak" id="openDshBtn" onclick="openDsh()"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"></path><path d="M6.453 15h11.094"></path><path d="M8.5 2h7"></path></svg><span data-i18n="button.openDsh">DeepSeek Harness</span></button></span><a class="ghLink" href="https://github.com/DonkeyDrift/Firmware" target="_blank" rel="noopener" title="DonkeyDrift/Firmware on GitHub" aria-label="GitHub: DonkeyDrift/Firmware"><svg viewBox="0 0 16 16" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></a><span class="version" id="versionLabel">--</span><span class="rowBreak br1"></span><button type="button" id="muteToggle" class="muteButton" onclick="toggleMute()" aria-label="静音" data-i18n-aria="mute.title"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5z"/><g class="icoSound"><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.6 5.4a9 9 0 0 1 0 13.2"/></g><g class="icoMute"><line x1="16" y1="9" x2="22" y2="15"/><line x1="22" y1="9" x2="16" y2="15"/></g></svg></button><button type="button" id="themeToggle" class="themeButton" onclick="toggleTheme()" aria-label="主题" data-i18n-aria="theme.title"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="icoMoon"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></g><g class="icoSun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></g></svg></button><button type="button" id="langToggle" class="langButton" onclick="toggleLanguage()" aria-label="语言" data-i18n-aria="language.title">中</button><span class="rowBreak br2"></span><a href="/update" class="otaLink" data-i18n="button.ota">OTA</a><button type="button" id="devModeToggle" onclick="toggleDevModeFromSwitch()" role="switch" aria-checked="false">DEV</button><span class="rowBreak br3"></span></div>
+<div class="headerRow"><a class="logoLink" href="https://www.donkeydrift.com" target="_blank" rel="noopener"><img class="headerLogo" src="/favicon.png" alt="Drifter Console"></a><h1><a class="titleLink" href="https://www.donkeydrift.com" target="_blank" rel="noopener" data-i18n="app.title">Drifter Console</a></h1><span class="navLinks"><a class="navTab" data-i18n="button.enterDonkey" id="enterDonkeyBtn" href="http://192.168.3.41:8090/" target="_blank" rel="noopener">Donkey</a><a class="navTab" data-i18n="button.enterDonkeyDrifter" id="enterDonkeyDrifterBtn" href="http://192.168.3.41:8090/launch/drive" target="_blank" rel="noopener">DonkeyDrifter</a><button type="button" class="navTabWeak" id="openKimiCodeWebBtn" onclick="openKimiCodeWeb()"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path><path d="M20 3v4"></path><path d="M22 5h-4"></path><path d="M4 17v2"></path><path d="M5 18H3"></path></svg><span data-i18n="button.openKimiCodeWeb">Kimi Code Web</span></button><button type="button" class="navTabWeak" id="openZCodeBtn" onclick="openZCode()" ondblclick="editZCodeUrl()" title="单击打开 ZCode 远程控制（自动复制链接），双击更新链接" data-i18n-title="zcode.remoteHint"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 16 4-4-4-4"></path><path d="m6 8-4 4 4 4"></path><path d="m14.5 4-5 16"></path></svg><span data-i18n="button.openZCode">ZCode</span></button><button type="button" class="navTabWeak" id="openDshBtn" onclick="openDsh()"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"></path><path d="M6.453 15h11.094"></path><path d="M8.5 2h7"></path></svg><span data-i18n="button.openDsh">DeepSeek Harness</span></button></span><a class="ghLink" href="https://github.com/DonkeyDrift/Firmware" target="_blank" rel="noopener" title="DonkeyDrift/Firmware on GitHub" aria-label="GitHub: DonkeyDrift/Firmware"><svg viewBox="0 0 16 16" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></a><button type="button" id="updBtn" class="updBtn hiddenState" onclick="onUpdBtnClick()" aria-label="固件更新" data-i18n-aria="upd.title"><span class="updSpin"></span><svg class="updIco" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span class="updTxt"></span><span class="updPct">0%</span></button><span class="version" id="versionLabel">--</span><span class="rowBreak br1"></span><button type="button" id="muteToggle" class="muteButton" onclick="toggleMute()" aria-label="静音" data-i18n-aria="mute.title"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5z"/><g class="icoSound"><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.6 5.4a9 9 0 0 1 0 13.2"/></g><g class="icoMute"><line x1="16" y1="9" x2="22" y2="15"/><line x1="22" y1="9" x2="16" y2="15"/></g></svg></button><button type="button" id="themeToggle" class="themeButton" onclick="toggleTheme()" aria-label="主题" data-i18n-aria="theme.title"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="icoMoon"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></g><g class="icoSun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></g></svg></button><button type="button" id="langToggle" class="langButton" onclick="toggleLanguage()" aria-label="语言" data-i18n-aria="language.title">中</button><span class="rowBreak br2"></span><a href="/update" class="otaLink" data-i18n="button.ota">OTA</a><button type="button" id="devModeToggle" onclick="toggleDevModeFromSwitch()" role="switch" aria-checked="false">DEV</button><span class="rowBreak br3"></span></div>
 <div id="settingsView" class="settingsView">
 <h2 class="setTitle" data-i18n="settings.title">车辆设置</h2>
 <div class="setRow"><h3 data-i18n="settings.tuning">调校</h3><div class="setActions"><button type="button" id="driftSettingsBtn" onclick="location.href='/drift?theme='+resolvedTheme()" data-i18n="button.driftSettings">漂移设置</button><button type="button" id="judgeSettingsBtn" onclick="location.href='/judge?theme='+resolvedTheme()" data-i18n="settings.judge">Judge 设置</button><button type="button" onclick="openJoystickCalModal()" data-i18n="button.joystickCal">手柄校准</button></div></div>
+<div class="setRow"><h3 data-i18n="settings.update">固件更新</h3><div class="setActions"><span class="updChannel" id="updChannelGroup"><button type="button" id="updChStable" onclick="setUpdateChannel('stable')">Stable</button><button type="button" id="updChBeta" onclick="setUpdateChannel('beta')">Beta</button></span><button type="button" id="updCheckNowBtn" onclick="checkFirmwareUpdateNow()" data-i18n="upd.checkNow">立即检查</button><span class="updVerInfo" id="updVerInfo"></span></div></div>
 <div class="embedTuneSections"><iframe class="embedTuneFrame driftFrame" data-src="/drift?embedded=1" title="漂移设置" data-i18n-title="embed.driftTune"></iframe><iframe class="embedTuneFrame judgeFrame" data-src="/judge?embedded=1" title="Judge 设置" data-i18n-title="embed.judgeTune"></iframe></div>
 </div>
 <div class="grid">
@@ -204,6 +234,36 @@ I18N.en['data.seqReset']='Device reboot detected; data/log sequence reset, resum
 I18N.en['error.joystickInvalidRange']='Calibration incomplete: sticks did not reach full travel. Recalibrate and push both sticks to their extremes in time.';
 I18N.en['error.joystickSaveFailed']='Failed to save calibration; please try again.';
 I18N.en['tub.clearedWhileRecording']='Chart cleared; ongoing recording stopped';
+
+
+I18N.zh['upd.title']='固件更新';
+I18N.zh['upd.install']='重启安装';
+I18N.zh['upd.rebooting']='正在重启安装…';
+I18N.zh['upd.retry']='检查失败，点按重试';
+I18N.zh['upd.checkNow']='立即检查';
+I18N.zh['upd.latest']='最新';
+I18N.zh['upd.confirmTitle']='重启并安装 %V？重启后小车会短暂离线。';
+I18N.zh['upd.confirmOk']='重启安装';
+I18N.zh['settings.update']='固件更新';
+I18N.zh['toast.updCheckStarted']='已开始检查更新';
+I18N.zh['toast.updInstallFailed']='安装失败，请重试';
+I18N.zh['toast.updReadyToInstall']='更新已下载完成，点按顶栏按钮重启安装';
+I18N.zh['toast.updChannelSaved']='更新来源已切换，正在重新检查';
+I18N.zh['toast.updChannelSaveFailed']='来源切换失败，请重试';
+I18N.en['upd.title']='Firmware update';
+I18N.en['upd.install']='Install & restart';
+I18N.en['upd.rebooting']='Rebooting to install…';
+I18N.en['upd.retry']='Check failed, tap to retry';
+I18N.en['upd.checkNow']='Check now';
+I18N.en['upd.latest']='latest';
+I18N.en['upd.confirmTitle']='Restart and install %V? The car will be briefly offline.';
+I18N.en['upd.confirmOk']='Install';
+I18N.en['settings.update']='Firmware Update';
+I18N.en['toast.updCheckStarted']='Update check started';
+I18N.en['toast.updInstallFailed']='Install failed, please try again';
+I18N.en['toast.updReadyToInstall']='Update downloaded — tap the top button to install';
+I18N.en['toast.updChannelSaved']='Update channel changed, re-checking';
+I18N.en['toast.updChannelSaveFailed']='Failed to change channel, please try again';
 
 
 I18N.zh['wifi.historyTitle']='已保存的 WiFi';
@@ -524,6 +584,79 @@ function closeDevModeModal(ok){devModeModal.classList.remove('show');if(ok)setDe
 let confirmModalAction=null;
 function openConfirmModal(titleKey,okKey,warn,onOk){document.getElementById('confirmTitle').textContent=t(titleKey);const okBtn=document.getElementById('confirmOkBtn');okBtn.textContent=t(okKey);document.getElementById('confirmDialog').classList.toggle('warn',!!warn);confirmModalAction=onOk;document.getElementById('confirmModal').classList.add('show');okBtn.focus()}
 function closeConfirmModal(ok){document.getElementById('confirmModal').classList.remove('show');const fn=confirmModalAction;confirmModalAction=null;if(ok&&fn)fn()}
+// ── 一键固件更新（顶栏下载按钮 + 设置页渠道行）────────────────────────────
+// 状态机与固件 mus4update 库一致：idle→checking→available→downloading→staged。
+// 下载自动进行；staged 后由用户点「重启安装」确认重启（断电重启则由开机
+// 自动安装）。小按钮点击展开为椭圆胶囊显示下载百分比。
+let updState='idle',updPercent=0,updStaged='',updErrorText='',updExpanded=false,updPollTimer=0,updInstallPending=false;
+function updBtnEl(){return document.getElementById('updBtn')}
+function renderUpdateStatus(){
+  const b=updBtnEl();if(!b)return;
+  b.classList.remove('hiddenState','expanded','dl','staged','err','checking','busy');
+  const txt=b.querySelector('.updTxt'),pct=b.querySelector('.updPct');
+  if(!txt||!pct)return;
+  if(updInstallPending){b.classList.add('expanded','busy');txt.textContent=t('upd.rebooting');pct.textContent='';return}
+  if(updState==='idle'){b.classList.add('hiddenState');return}
+  if(updState==='checking'){b.classList.add('checking');return}
+  if(updState==='error'){b.classList.add('err');txt.textContent=t('upd.retry');pct.textContent='';return}
+  if(updState==='available'){b.classList.add('dl');pct.textContent='';return}
+  if(updState==='downloading'){
+    b.classList.add('dl');
+    if(updExpanded){b.classList.add('expanded');pct.textContent=updPercent+'%';txt.textContent=''}
+    return;
+  }
+  if(updState==='staged'){b.classList.add('staged','expanded');txt.textContent=t('upd.install')+' '+updStaged;pct.textContent='';return}
+}
+async function onUpdBtnClick(){
+  if(updInstallPending)return;
+  if(updState==='staged'){openConfirmModal(t('upd.confirmTitle').replace('%V',updStaged),t('upd.confirmOk'),true,installFirmwareUpdate);return}
+  if(updState==='downloading'){updExpanded=!updExpanded;renderUpdateStatus();return}
+  checkFirmwareUpdateNow(); // available / error / checking（未开始时尽快启动）
+}
+async function installFirmwareUpdate(){
+  try{
+    const r=await fetch('/api/update-install',{method:'POST'});
+    if(!r.ok){const txt=await r.text();showToast(t('toast.updInstallFailed'),false);line('update install error: '+txt);return}
+    updInstallPending=true;updExpanded=true;renderUpdateStatus(); // 设备即将重启
+  }catch(e){showToast(t('toast.updInstallFailed'),false)}
+}
+async function checkFirmwareUpdateNow(){
+  try{
+    const r=await fetch('/api/update-check',{method:'POST'});
+    if(r.ok){showToast(t('toast.updCheckStarted'))}
+  }catch(e){}
+  pollUpdateStatus();
+}
+async function setUpdateChannel(ch){
+  try{
+    const r=await fetch('/api/update-channel',{method:'POST',headers:{'Content-Type':'text/plain'},body:ch});
+    const j=await r.json();
+    if(j&&j.saved){renderUpdChannel(j.channel);showToast(t('toast.updChannelSaved'))}
+  }catch(e){showToast(t('toast.updChannelSaveFailed'),false)}
+}
+function renderUpdChannel(ch){
+  const s=document.getElementById('updChStable'),b=document.getElementById('updChBeta');
+  if(s)s.classList.toggle('active',ch!=='beta');
+  if(b)b.classList.toggle('active',ch==='beta');
+}
+async function pollUpdateStatus(){
+  let j=null;
+  try{const r=await fetch('/api/update-status');if(r.ok)j=await r.json()}catch(e){return}
+  if(!j)return;
+  const prev=updState,prevErr=updErrorText;
+  updState=j.state;updPercent=j.percent||0;updStaged=j.staged||'';updErrorText=j.error||'';
+  renderUpdChannel(j.channel);
+  renderUpdateStatus();
+  const info=document.getElementById('updVerInfo');
+  if(info){info.textContent=j.latest?(t('upd.latest')+' '+j.latest):''}
+  if(prev==='downloading'&&updState==='staged'){updExpanded=true;showToast(t('toast.updReadyToInstall'))}
+  if(prev!=='error'&&updState==='error'&&updErrorText&&updErrorText!==prevErr){showToast(updErrorText,false)}
+}
+function scheduleUpdPoll(){
+  clearTimeout(updPollTimer);
+  const iv=(updState==='downloading'||updState==='checking'||updInstallPending)?1000:5000;
+  updPollTimer=setTimeout(async()=>{await pollUpdateStatus();scheduleUpdPoll()},iv);
+}
 let authModalResolve=null;
 function openAuthModal(){const p=document.getElementById('authPassword');p.value='';document.getElementById('authModal').classList.add('show');setTimeout(()=>p.focus(),50);return new Promise(r=>{authModalResolve=r})}
 function closeAuthModal(ok){const p=document.getElementById('authPassword');document.getElementById('authModal').classList.remove('show');const r=authModalResolve;authModalResolve=null;if(r)r(ok?p.value:null)}
@@ -597,7 +730,7 @@ function renderLoop(now){requestAnimationFrame(renderLoop);let dt=Math.min(100,n
 // ResizeObserver 持续捕获高度变化。独立打开（无 embedded）时不调用本函数，行为完全不变。
 function initEmbedHeightReporter(){var post=function(){try{var h=Math.max(document.documentElement?document.documentElement.scrollHeight:0,document.body?document.body.scrollHeight:0);if(h>0&&window.parent&&window.parent!==window)window.parent.postMessage({type:'dd-embed-height',height:h},'*')}catch(e){}};post();window.addEventListener('load',post);window.addEventListener('resize',post);if(window.ResizeObserver){if(document.body)new ResizeObserver(post).observe(document.body);if(document.documentElement)new ResizeObserver(post).observe(document.documentElement)}}
 function initEmbedTuneFrames(){document.querySelectorAll('.embedTuneFrame').forEach(function(f){var src=f.getAttribute('data-src');if(!src)return;f.addEventListener('load',function(){try{var doc=f.contentDocument;if(!doc)return;var fit=function(){try{var b=doc.body;if(!b)return;var cs=doc.defaultView?doc.defaultView.getComputedStyle(b):null;var mt=cs?parseFloat(cs.marginTop)||0:0;var mb=cs?parseFloat(cs.marginBottom)||0:0;var h=Math.max(b.scrollHeight,b.offsetHeight)+mt+mb;if(h>0&&f.style.height!==h+'px')f.style.height=(h+2)+'px'}catch(e){}};fit();setTimeout(fit,400);setTimeout(fit,1600);if(window.ResizeObserver&&doc.body)new ResizeObserver(fit).observe(doc.body)}catch(e){}});var q='';if(src.indexOf('theme=')<0)q+='theme='+(document.documentElement.getAttribute('data-theme')||'dark');f.src=src+(q?(src.indexOf('?')<0?'?':'&')+q:'');});}
-if(location.search.indexOf('embedded=1')>=0)document.body.classList.add('embedded');if(location.search.indexOf('settings=1')>=0)document.body.classList.add('settings');if(location.search.indexOf('wifi=1')>=0){document.body.classList.add('wifi');openWifiApModal();openWifiStaModal();const settingsView=document.getElementById('settingsView');const wifiAp=document.getElementById('wifiApModal');const wifiSta=document.getElementById('wifiStaModal');if(settingsView&&wifiAp&&wifiSta){settingsView.parentNode.insertBefore(wifiAp,settingsView);settingsView.parentNode.insertBefore(wifiSta,settingsView);}}if(location.search.indexOf('settings=1')>=0){const settingsView=document.getElementById('settingsView');const diagPanel=document.getElementById('diagnosticsPanel');if(settingsView&&diagPanel&&settingsView.parentNode){settingsView.parentNode.insertBefore(diagPanel,settingsView);}}if(location.search.indexOf('settings=1')>=0||location.search.indexOf('wifi=1')>=0){const rcFold=document.getElementById('rcFold');if(rcFold){rcFold.classList.add('open');const rcHead=rcFold.querySelector('.foldHead');if(rcHead){rcHead.removeAttribute('onclick');rcHead.setAttribute('aria-expanded','true');}}}initCanvasDpr();initLanguage();initMute();initTheme();if(document.body.classList.contains('embedded')&&document.body.classList.contains('settings')){initEmbedTuneFrames();initEmbedHeightReporter();}refreshStatus();refreshDevMode();refreshWifiSta();setInterval(refreshStatus,5000);setInterval(refreshWifiSta,5000);setInterval(initMute,5000);setInterval(refreshDevMode,5000);setInterval(pollLog,1000);connectDataSocket();setTimeout(()=>{if(!dataWsConnected)pollData()},1200);updateTubMeta();draw();requestAnimationFrame(renderLoop);refreshJoystickCalStatus();restoreCmdTarget();
+if(location.search.indexOf('embedded=1')>=0)document.body.classList.add('embedded');if(location.search.indexOf('settings=1')>=0)document.body.classList.add('settings');if(location.search.indexOf('wifi=1')>=0){document.body.classList.add('wifi');openWifiApModal();openWifiStaModal();const settingsView=document.getElementById('settingsView');const wifiAp=document.getElementById('wifiApModal');const wifiSta=document.getElementById('wifiStaModal');if(settingsView&&wifiAp&&wifiSta){settingsView.parentNode.insertBefore(wifiAp,settingsView);settingsView.parentNode.insertBefore(wifiSta,settingsView);}}if(location.search.indexOf('settings=1')>=0){const settingsView=document.getElementById('settingsView');const diagPanel=document.getElementById('diagnosticsPanel');if(settingsView&&diagPanel&&settingsView.parentNode){settingsView.parentNode.insertBefore(diagPanel,settingsView);}}if(location.search.indexOf('settings=1')>=0||location.search.indexOf('wifi=1')>=0){const rcFold=document.getElementById('rcFold');if(rcFold){rcFold.classList.add('open');const rcHead=rcFold.querySelector('.foldHead');if(rcHead){rcHead.removeAttribute('onclick');rcHead.setAttribute('aria-expanded','true');}}}initCanvasDpr();initLanguage();initMute();initTheme();if(document.body.classList.contains('embedded')&&document.body.classList.contains('settings')){initEmbedTuneFrames();initEmbedHeightReporter();}refreshStatus();refreshDevMode();refreshWifiSta();pollUpdateStatus();scheduleUpdPoll();setInterval(refreshStatus,5000);setInterval(refreshWifiSta,5000);setInterval(initMute,5000);setInterval(refreshDevMode,5000);setInterval(pollLog,1000);connectDataSocket();setTimeout(()=>{if(!dataWsConnected)pollData()},1200);updateTubMeta();draw();requestAnimationFrame(renderLoop);refreshJoystickCalStatus();restoreCmdTarget();
 </script>
 </body>
 </html>

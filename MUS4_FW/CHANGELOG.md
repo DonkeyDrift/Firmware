@@ -1,5 +1,17 @@
 # CHANGELOG.md
 
+## 2026-11-29 v1.10.18
+
+- feat(ota): 一键固件更新——Web Console 自动查 GitHub Releases 新版本并后台下载暂存（补种到对面 OTA 槽位），顶栏下载按钮点按展开为椭圆显示下载百分比，下载完成后用户点「重启安装」一键切槽重启；直接断电/复位重启时开机自动完成暂存安装；设置页新增「固件更新」行可切换 Stable / Beta 更新来源
+  - 背景（对齐 DonkeyDrift/gym-donkeycar `simulator_updater` 的分阶段更新模型）：固件此前只有手动 OTA 上传（Web Console /update 页 + ArduinoOTA），没有"发现新版本→自动下载→择机安装"的通道；同时 DonkeyDrift/Firmware 仓库尚无任何 Release，需一并建立发布约定：**tag vX.Y.Z 与 BuildInfo.h 版本一致、资产名固定 `MUS4_FW.ino.bin`、Tony 分支发布为 prerelease（Beta 渠道）、main 分支发布为 stable（GitHub latest）**，配套新增发布脚本。
+  - 新增 `libraries/mus4_update`（`FirmwareUpdater.h/.cpp`，依赖 mus4_core/mus4_log/mus4_ui/mus4_wifi）：独立 core0 worker（`ota-update`，8KB 栈、优先级 1，参照 CloudReporter 的 TLS 会话即用即弃与低堆门限经验——free8≥64KB 且 max_blk≥40KB 才发起 HTTPS）。查新走 `releases/latest`（Stable）或 `releases?per_page=10` 过滤 prerelease 取 semver 最新（Beta，按 tag 排序规避 created_at 乱序）；流式 JSON 扫描（不整读几十 KB 的 releases 列表进堆）；版本比较容忍 v 前缀与 -后缀。发现新版本即自动下载：HTTPClient 严格跟随重定向到 objects.githubusercontent.com，1KB 分块流式写入对面槽位（`Update.begin/write/end(true)`），流式 mbedtls sha256 对照资产 `digest`（`sha256:<hex>` 存在即强制校验，不匹配拒绝暂存）；写完按补种语义把启动标志拨回当前槽位（`?boot=0` 同款，含拨回失败重试一次与 #183 高显著度告警），NVS 置 `upd_pending`+`upd_pending_tag` 待装标志。下载失败退避 60s→120s→300s 封顶重查重下；重启后由 NVS 标志恢复 STAGED 内存态，渠道最新版已暂存时不重复下载。
+  - 安全语义与手动 OTA 完全一致：下载写闪存期间 `parkGuardActive=true` + `forceWifiOtaParkLocked()` 强制 Park Locked + `scanLedOtaGlitch()` 故障灯效（结束/失败归还），块间 `yield()` 防 Task WDT；不设 `os.inProgress`，middleware 不对 Web Console 其它请求回 503。与手动 OTA / 手动切槽互斥：上传开始（`UPLOAD_FILE_START`）与 `/api/switch-slot` 均先 `noteManualOverride()` 让后台下载干净中止（手动镜像优先），并作废 staged 与待装标志；下载中检测到 OTA 窗口/上传活动同样让位。
+  - 开机自动安装（`MUS4_FW.ino` setup，`cleanupInvalidOtaPartition()` 之前）：`consumePendingBootInstall()` 校验 NVS 待装标志 + 对面槽镜像有效（分区状态非 INVALID/ABORTED + 0xE9 魔数 + 版本比当前新），通过则切槽重启一次完成安装；校验失败清标志照常启动，绝不因更新机制导致无法开机。新固件启动后既有 `esp_ota_mark_app_valid_cancel_rollback()` 照旧兜底回滚。
+  - Web Console API（`WebConsoleServer.cpp`，沿用既有 send 守卫与时延统计）：`GET /api/update-status`（state/percent/latest/staged/channel/error/current）、`POST /api/update-check`（强制查新，鉴权同手动 OTA）、`POST /api/update-install`（鉴权同 `/api/switch-slot`，未暂存 409 `NACK:NO_STAGED_UPDATE`，切槽前强制 Park Locked，成功后 `ACK:REBOOTING` + 重启）、`GET/POST /api/update-channel`（stable/beta 持久化 NVS `mus4/upd_channel`，切换即触发重新检查）。
+  - 前端（`WebConsoleAssets.h`）：顶栏版本号前新增 `#updBtn` 下载按钮——idle 隐藏；checking 转圈；available/downloading 出现小下载按钮（下载中脉冲动画），**点按展开为椭圆胶囊显示实时百分比**（宽度过渡，再点收起）；staged 自动展开为「重启安装 vX.Y.Z」高亮胶囊，点按弹确认（复用 `openConfirmModal`）后 POST install 并显示「正在重启安装…」；error 红、点按重查。自适应轮询 `/api/update-status`（下载/检查中 1s，平时 5s）。设置页 `#settingsView` 新增「固件更新」行：Stable / Beta 分段切换 + 「立即检查」+ 渠道最新版本展示；zh/en i18n 词条补齐。
+  - 发布脚本（新增 `tools/publish_release.py` + `tests/test_publish_release.py` 6 项）：读 BuildInfo 版本 → `arduino-cli.py -c` 编译 → 校验 tag 未存在 → 按当前分支决定渠道（Tony→`--prerelease --target Tony`；main→stable；其它分支拒绝，`--force-channel` 可覆盖）→ `gh release create vX.Y.Z build/MUS4_FW.ino.bin`，release notes 取 CHANGELOG 对应版本小节；支持 `--skip-build`/`--dry-run`。
+  - 验证：全量 pytest 通过（新增 6 项发布脚本测试）；固件编译经 PR CI（本地无 arduino-cli，ESP32 core 钉 3.3.12）。
+
 ## 2026-11-20 v1.10.17
 
 - fix(web,cloud): 修复实车「手柄无反应 + DC 页面卡死」整车假死——HTTP 处理移出主循环，补 loopTask 看门狗与内存诊断，WS 自适应堆门限；第二轮（同批死机修复延续，仍为 v1.10.17）：云端 TLS 会话纪元复用 + 低堆门限/失败退避，大响应非阻塞写防停滞客户端

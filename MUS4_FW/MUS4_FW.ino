@@ -69,6 +69,7 @@
 #include "WifiIdentity.h"
 #include "WifiStaHistory.h"
 #include "WifiOta.h"
+#include "FirmwareUpdater.h"
 #include "CloudReporter.h"
 #include "WebTelemetry.h"
 #include "WifiManager.h"
@@ -430,6 +431,7 @@ static void handleSerial2()
 {
     static char line[128];
     static uint8_t idx = 0;
+    static bool discardLine = false;  // overlong line: drop until '\n'
 #ifdef ENABLE_SERIAL2_ECHO_TO_SERIAL0
     static unsigned long lastSerial2ByteMs = 0;
 #endif
@@ -447,7 +449,8 @@ static void handleSerial2()
         if (c == '\r') continue;
         if (c == '\n')
         {
-            line[idx] = '\0';
+            // An overlong line is discarded in full; never dispatch its tail.
+            line[discardLine ? 0 : idx] = '\0';
 #ifdef ENABLE_SERIAL2_ECHO_TO_SERIAL0
             Serial.println();
 #endif
@@ -506,6 +509,11 @@ static void handleSerial2()
                 Serial2.printf("ECHO,%s\n", line);
             }
             idx = 0;
+            discardLine = false;
+        }
+        else if (discardLine)
+        {
+            // 丢弃超长行的剩余字节，直到收到换行
         }
         else if (idx < sizeof(line) - 1)
         {
@@ -513,7 +521,8 @@ static void handleSerial2()
         }
         else
         {
-            // 行超长：丢弃超长数据，无条件重置缓冲区
+            // 行超长：标记丢弃，后续字节不再写入缓冲区
+            discardLine = true;
             idx = 0;
         }
 #ifdef ENABLE_SERIAL2_ECHO_TO_SERIAL0
@@ -555,7 +564,9 @@ void setup()
     setCommandDispatcherRuntimeStates(otaRuntime, wifiRuntime);
 
     pinMode(UART_SEL, OUTPUT);
-    digitalWrite(UART_SEL, HIGH); // Set HIGH to enable TTL <=> CPU: RX_2_PIN = 19, TX_2_PIN = 18      
+    // LOW routes Serial2 (RX19/TX18) to the host CPU; HIGH selects the
+    // external RS232 header (see FirmwareConfig.h and the serial topology doc).
+    digitalWrite(UART_SEL, LOW);
                            
     Serial.begin(BAUD_RATE_0);                                  // TypeC
     // v1.7.34: setTxBufferSize must be called BEFORE Serial1.begin(), otherwise
@@ -600,7 +611,18 @@ void setup()
       loadServoOutputConfig();
       loadMotorOutputConfig();
       loadJoystickCalibration();
+      // 一键更新渠道偏好（stable/beta）：装载运行时镜像并初始化状态互斥锁，
+      // 必须在任何 mus4update API（含 Web 任务）使用前调用。
+      mus4update::loadUpdateChannelPreference();
       cleanupInvalidOtaPartition();
+      // 一键更新：上次会话已暂存但未安装（用户直接断电/复位重启场景）——开机
+      // 校验对面槽镜像有效后自动切槽，consumePendingBootInstall() 返回 true
+      // 表示必须重启一次进入暂存固件完成安装；校验失败会清标志照常启动，
+      // 绝不因更新机制本身导致无法开机。
+      if (mus4update::consumePendingBootInstall()) {
+        delay(250);
+        ESP.restart();
+      }
       // v1.7.28：启动后标记当前固件为有效，取消 bootloader 的 OTA 回滚。
       // 否则第一次 OTA 成功后新分区长期处于 PENDING_VERIFY，下次 reset
       // 可能被 bootloader 回滚到旧固件，表现为 Reset 后仍无法 OTA。
@@ -673,6 +695,7 @@ void loop()
       updateWifiWebConsole();
       updateWifiSta();
       mus4cloud::update();
+      mus4update::updateFirmwareUpdater(); // STA 就绪后惰性创建一键更新 worker
       updateWifiStaHistoryRetry();
       updateWifiBootResetButton();
       updateWifiOta(otaRuntime, wifiRuntime);

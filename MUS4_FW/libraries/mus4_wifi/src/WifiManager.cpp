@@ -99,7 +99,10 @@ static bool bootWifiResetTriggered = false;
 
 // STA 连上后临时覆盖 AP SSID 为 "MUS4-<sta_ip>"；非空时 getActiveWifiApSsid()
 // 返回此名字，配合一次 SoftAP 重启把带 IP 名广播出去。关闭/失败恢复 AP 时清空。
-static String g_staIpApSsidOverride = "";
+// 用定长 char 缓冲而非 String：本变量由主 loop 写、wifi_web 任务经
+// getActiveWifiApSsid() 读（/api/status、wifiStaJson），堆 String 跨任务并发
+// realloc 会撕裂堆（v1.10.17 对 hostWifiStatus 等同类收敛的漏网实例）。
+static char g_staIpApSsidOverride[WIFI_AP_SSID_MAX_LEN + 1] = {0};
 
 // STA 连接历史重试节奏：两次扫描/尝试之间的最小间隔，避免 AP-only 下空转扫频。
 static const unsigned long WIFI_STA_HISTORY_RETRY_INTERVAL_MS = 3000;
@@ -749,8 +752,8 @@ String getActiveWifiApSsid()
 {
     // STA 连上后的 10 秒展示窗口里返回 "MUS4-<sta_ip>"，让用户在 Wi-Fi 列表读到 IP；
     // 其余时间返回基础 AP SSID。窗口结束/失败恢复时 g_staIpApSsidOverride 被清空。
-    if (g_staIpApSsidOverride.length() > 0) {
-        return g_staIpApSsidOverride;
+    if (g_staIpApSsidOverride[0] != '\0') {
+        return String(g_staIpApSsidOverride);
     }
     return String(wifiApSsid);
 }
@@ -853,7 +856,7 @@ static void stopWifiApForStaOnly()
     wifiStaUpGraceDeadlineMs = 0;
     wifiStaApplyFromAp = false;
     wifiStaTargetChannel = 0;
-    g_staIpApSsidOverride = "";
+    g_staIpApSsidOverride[0] = '\0';
     wifiApRestartPending = false;
     wifiCaptiveDnsServer.stop();
     WiFi.softAPdisconnect(true);
@@ -888,7 +891,7 @@ static void restoreApAfterStaLost()
     wifiStaDownGraceDeadlineMs = 0;
     wifiStaApplyFromAp = false;
     wifiStaTargetChannel = 0;
-    g_staIpApSsidOverride = "";
+    g_staIpApSsidOverride[0] = '\0';
     buzzer.playWifiStaDisconnectedSound();
     wifiStaConnected = false;
     wifiStaConnecting = false;
@@ -1123,10 +1126,10 @@ void setupWifiConsole()
 static void showStaIpInApName()
 {
     String ip = WiFi.localIP().toString();
-    g_staIpApSsidOverride = String(WIFI_STA_IP_AP_PREFIX) + ip;
-    if (g_staIpApSsidOverride.length() > WIFI_AP_SSID_MAX_LEN) {
-        g_staIpApSsidOverride = g_staIpApSsidOverride.substring(0, WIFI_AP_SSID_MAX_LEN);
-    }
+    // 本地 String 完成拼接与截断后一次性拷入定长缓冲，杜绝跨任务共享堆 String
+    strlcpy(g_staIpApSsidOverride,
+            (String(WIFI_STA_IP_AP_PREFIX) + ip).substring(0, WIFI_AP_SSID_MAX_LEN).c_str(),
+            sizeof(g_staIpApSsidOverride));
     uint8_t ch = (uint8_t)WiFi.channel();
     if (ch < 1 || ch > 14) ch = WIFI_CONSOLE_CHANNEL;
     wifiCaptiveDnsServer.stop();
@@ -1137,7 +1140,7 @@ static void showStaIpInApName()
         delay(50);
     }
     startWifiApServices("AP shows STA IP", ch);
-    mus4Logf("wifi", "AP name shows STA IP: %s", g_staIpApSsidOverride.c_str());
+    mus4Logf("wifi", "AP name shows STA IP: %s", g_staIpApSsidOverride);
 }
 
 void updateWifiSta()

@@ -3331,8 +3331,9 @@ def test_sta_ip_is_encoded_into_ap_name_for_ten_seconds():
         source,
         re.DOTALL,
     ).group("body")
-    assert "g_staIpApSsidOverride = \"\"" in stop_body
-    assert "g_staIpApSsidOverride = \"\"" in restore_body
+    # 定长 char 缓冲后清空方式为置首字节 NUL（防跨任务堆 String 撕裂）
+    assert "g_staIpApSsidOverride[0] = '\\0';" in stop_body
+    assert "g_staIpApSsidOverride[0] = '\\0';" in restore_body
 
 
 def test_ap_sta_configuration_prealigns_softap_to_scan_channel_before_begin():

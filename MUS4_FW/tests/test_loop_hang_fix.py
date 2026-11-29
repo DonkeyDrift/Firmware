@@ -183,7 +183,10 @@ def test_shared_host_wifi_strings_are_pod_buffers():
     for name in ("hostWifiStatus", "hostWifiSsid", "hostWifiIp", "hostWifiError", "hostReportedIp"):
         assert f"String {name}" not in server, f"{name} 必须是 char 数组而非 String"
 
-    sketch_handle_serial2 = body_of(sketch, r"static void handleSerial2\(\)\s*\{(.*?)\n\}")
+    # main 侧 FirmwareApp（taskSerialRead）跨编译单元调用 handleSerial2，定义为
+    # 非 static；Tony 侧为 static。两种签名都接受，只锁定函数体结构。
+    sketch_handle_serial2 = body_of(
+        sketch, r"(?:static )?void handleSerial2\(\)\s*\{(.*?)\n\}")
     assert "String hostWifiStatus" not in sketch_handle_serial2
     assert "hostWifiStatus = String(" not in sketch
     assert "hostReportedIp = String(" not in sketch

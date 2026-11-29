@@ -1,5 +1,17 @@
 # CHANGELOG.md
 
+## 2026-11-29 v1.10.18
+
+- feat(ota): 一键固件更新——Web Console 自动查 GitHub Releases 新版本并后台下载暂存（补种到对面 OTA 槽位），顶栏下载按钮点按展开为椭圆显示下载百分比，下载完成后用户点「重启安装」一键切槽重启；直接断电/复位重启时开机自动完成暂存安装；设置页新增「固件更新」行可切换 Stable / Beta 更新来源
+  - 背景（对齐 DonkeyDrift/gym-donkeycar `simulator_updater` 的分阶段更新模型）：固件此前只有手动 OTA 上传（Web Console /update 页 + ArduinoOTA），没有"发现新版本→自动下载→择机安装"的通道；同时 DonkeyDrift/Firmware 仓库尚无任何 Release，需一并建立发布约定：**tag vX.Y.Z 与 BuildInfo.h 版本一致、资产名固定 `MUS4_FW.ino.bin`、Tony 分支发布为 prerelease（Beta 渠道）、main 分支发布为 stable（GitHub latest）**，配套新增发布脚本。
+  - 新增 `libraries/mus4_update`（`FirmwareUpdater.h/.cpp`，依赖 mus4_core/mus4_log/mus4_ui/mus4_wifi）：独立 core0 worker（`ota-update`，8KB 栈、优先级 1，参照 CloudReporter 的 TLS 会话即用即弃与低堆门限经验——free8≥64KB 且 max_blk≥40KB 才发起 HTTPS）。查新走 `releases/latest`（Stable）或 `releases?per_page=10` 过滤 prerelease 取 semver 最新（Beta，按 tag 排序规避 created_at 乱序）；流式 JSON 扫描（不整读几十 KB 的 releases 列表进堆）；版本比较容忍 v 前缀与 -后缀。发现新版本即自动下载：HTTPClient 严格跟随重定向到 objects.githubusercontent.com，1KB 分块流式写入对面槽位（`Update.begin/write/end(true)`），流式 mbedtls sha256 对照资产 `digest`（`sha256:<hex>` 存在即强制校验，不匹配拒绝暂存）；写完按补种语义把启动标志拨回当前槽位（`?boot=0` 同款，含拨回失败重试一次与 #183 高显著度告警），NVS 置 `upd_pending`+`upd_pending_tag` 待装标志。下载失败退避 60s→120s→300s 封顶重查重下；重启后由 NVS 标志恢复 STAGED 内存态，渠道最新版已暂存时不重复下载。
+  - 安全语义与手动 OTA 完全一致：下载写闪存期间 `parkGuardActive=true` + `forceWifiOtaParkLocked()` 强制 Park Locked + `scanLedOtaGlitch()` 故障灯效（结束/失败归还），块间 `yield()` 防 Task WDT；不设 `os.inProgress`，middleware 不对 Web Console 其它请求回 503。与手动 OTA / 手动切槽互斥：上传开始（`UPLOAD_FILE_START`）与 `/api/switch-slot` 均先 `noteManualOverride()` 让后台下载干净中止（手动镜像优先），并作废 staged 与待装标志；下载中检测到 OTA 窗口/上传活动同样让位。
+  - 开机自动安装（`MUS4_FW.ino` setup，`cleanupInvalidOtaPartition()` 之前）：`consumePendingBootInstall()` 校验 NVS 待装标志 + 对面槽镜像有效（分区状态非 INVALID/ABORTED + 0xE9 魔数 + 版本比当前新），通过则切槽重启一次完成安装；校验失败清标志照常启动，绝不因更新机制导致无法开机。新固件启动后既有 `esp_ota_mark_app_valid_cancel_rollback()` 照旧兜底回滚。
+  - Web Console API（`WebConsoleServer.cpp`，沿用既有 send 守卫与时延统计）：`GET /api/update-status`（state/percent/latest/staged/channel/error/current）、`POST /api/update-check`（强制查新，鉴权同手动 OTA）、`POST /api/update-install`（鉴权同 `/api/switch-slot`，未暂存 409 `NACK:NO_STAGED_UPDATE`，切槽前强制 Park Locked，成功后 `ACK:REBOOTING` + 重启）、`GET/POST /api/update-channel`（stable/beta 持久化 NVS `mus4/upd_channel`，切换即触发重新检查）。
+  - 前端（`WebConsoleAssets.h`）：顶栏版本号前新增 `#updBtn` 下载按钮——idle 隐藏；checking 转圈；available/downloading 出现小下载按钮（下载中脉冲动画），**点按展开为椭圆胶囊显示实时百分比**（宽度过渡，再点收起）；staged 自动展开为「重启安装 vX.Y.Z」高亮胶囊，点按弹确认（复用 `openConfirmModal`）后 POST install 并显示「正在重启安装…」；error 红、点按重查。自适应轮询 `/api/update-status`（下载/检查中 1s，平时 5s）。设置页 `#settingsView` 新增「固件更新」行：Stable / Beta 分段切换 + 「立即检查」+ 渠道最新版本展示；zh/en i18n 词条补齐。
+  - 发布脚本（新增 `tools/publish_release.py` + `tests/test_publish_release.py` 6 项）：读 BuildInfo 版本 → `arduino-cli.py -c` 编译 → 校验 tag 未存在 → 按当前分支决定渠道（Tony→`--prerelease --target Tony`；main→stable；其它分支拒绝，`--force-channel` 可覆盖）→ `gh release create vX.Y.Z build/MUS4_FW.ino.bin`，release notes 取 CHANGELOG 对应版本小节；支持 `--skip-build`/`--dry-run`。
+  - 验证：全量 pytest 通过（新增 6 项发布脚本测试）；固件编译经 PR CI（本地无 arduino-cli，ESP32 core 钉 3.3.12）。
+
 ## 2026-11-29（WebSocket 客户端上限边界修复，车上固件版本不升级）
 
 - fix(web): WebSocket 连接上限差一，第三个客户端会挤掉最早连接（Issue #207）
@@ -47,6 +59,16 @@
   - 验证（第六轮实车）：该 bin 已 USB 刷入 app0；连续 **6 个心跳全部 `POST /report -> 200`**（约 15s、311s、614s、911s、1210s、1510s），云端 `last_seen` 随小车心跳刷新并保持在线。观察期 free_heap 约 90–93KB、真实 min_free_heap 约 6.7KB、无新增 PANIC/复位，证明「每跳新建并释放」消除了旧会话 -11 与堆持续下滑。
   - 验证（第五轮实车）：稳态停滞客户端测试 37/37 成功、零超时、最大 127ms，`web_http_dt_max` 峰值为停滞放弃约 1.1–1.8s，主 loop 不再冻结；DC 首页/状态/日志/漂移 API 均 200，WebSocket 8 秒收约 61KB 遥测；早期开机云端重试窗口仍有 HTTP 排队，窗口结束后恢复。既有采样日志覆盖约 23 分钟且复位原因保持 POWERON，后续长时间运行未再复位。
   - OTA/槽位：app0 为第六轮最终修复版；尝试用 HTTP OTA 同步 app1 时又出现一次 PANIC，已停止重试，app1 保留上一轮修复构建作为回退（不含最新云端持续在线修复）。当前车已在 app0 正常启动并再次上报 200；不再宣称双槽均为最新版本。
+
+## 2026-11-12（Tony 合入 main：v1.10.16 六项修复随线合入 + 修复 main 侧固件编译断链）
+
+- 集成合并 Tony → main（两侧自 2026-10-02 分叉，Tony 领先 19 / main 领先 36）：合入 v1.10.16（#193-#198 六项修复：Park 急停 FSM、SEMI_AUTO 转向失效保护、云端心跳独立 worker、校准加载顺序、drift-config 鉴权、显式 --port 防误刷）与桥 AP 延迟开启 / STA 重试；main 侧 FirmwareApp 影子模式、NVS 运行时切板、WebConsole 前端资源提取、许可证文档保留。`BuildInfo.h` 取两侧最高已发布版本 **v1.10.16**。
+- fix(build) 修复 main 侧预存的干净树编译/链接断链（Phase 1 影子模式等提交仅过静态测试，未经 arduino 全量编译；在干净 worktree 编译 origin/main 实证同错）：
+  - `MUS4_FW.ino`：`#include "FirmwareApp.h"` 误圈在 `#if __has_include("WirelessSecrets.h")` 内（无密钥的干净树直接 `firmwareApp` 未声明）——`#endif` 上移、FirmwareApp 头无条件包含；`handleSerial2` 去 `static`（mus4_core 需跨编译单元链接）。
+  - `libraries/mus4_core/src/FirmwareApp.cpp`：补 `SerialBufferTypes.h` / `RuntimeState.h` / `SerialLineReader.h` 包含；删除与 Arduino `HardwareSerial Serial2` 冲突的 `extern Stream& Serial2;`；`readSerialBuf` 对齐真实签名（`HardwareSerial&`）；RC 滤波 / 遥测任务挂空实现并注明 Phase 2 接线（现役代码中两者已内联进 loop() 的 PWM 读取与遥测发送路径）。
+  - `libraries/mus4_wifi/src/WifiManager.cpp`：`wifiYieldDelay` 定义移出 `ENABLE_WIFI_LLMNR_DISCOVERY` 守卫——该开关默认关闭（`DISABLE_WIFI_NAME_DISCOVERY`），而全部用法在守卫外，默认配置必然编译失败。
+- 测试：冲突文件两侧并集（版本断言 → v1.10.16）；全量 pytest **399 passed + 31 subtests**；min_spiffs 编译通过（1,766,240 字节，26.6s）。
+- OTA：合并后按收尾流程执行。
 
 ## 2026-10-30 v1.10.16
 
@@ -107,6 +129,44 @@
   - 测试同步：`tests/test_firmware_feature_flags.py` 版本断言 → v1.10.13 + changelog 链补 v1.10.12；新增 `test_ota_partition_scan_suffix_bounds_checks`（两份代码判界在位、旧守卫不得回归）与 `test_ota_seed_bootflag_restore_failure_retry_and_alarm`（seed 分支重试 + 告警在位）；`tests/test_rc_ble_bridge_example.py` 新增 `test_rc_ble_bridge_update_failure_chain_no_ack_no_restart`（失败链 NACK/Update 复位/不重启/失败分支先于 ACK）。
   - 验证：pytest **374 + 31 subtests 全绿**；车固件 `python arduino-cli.py -c` 编译通过（207.8s，产物 1,763,248B，`strings` 实测含 v1.10.13 与 `MUS4APP:CAR` 标记）；桥固件 min_spiffs 编译通过（1,268,103B / 64%，`strings` 实测含 `MUS4APP:BRIDGE` 标记与 NACK 失败链文案）。
   - OTA：合入后刷车，版本号 `BuildInfo.h` v1.10.13。
+
+## 2026-10-07 v1.10.15
+
+- feat(tools): `arduino-cli-wsl.ps1` 支持 `-D/-Define` 与 `-BinTag`——WSL 构建路径同样能切换主控板档案
+  - 参数：`-D MUS4_BOARD_B`（别名 `-D`，可重复；兼容 `-D X` 与 `-DX` 两种写法）、`-BinTag <tag>` 显式指定产物后缀。
+  - 语义与 `arduino-cli.py` 的 `-D` 一致：**追加而非覆盖**——先 `--show-properties` 读回 `compiler.{c,cpp}.extra_flags` 原值再拼接；读回值含空格/引号时显式报错退出，绝不静默注入被截断的宏。
+  - 属性桶选型说明：WSL 侧用 `compiler.{c,cpp}.extra_flags` 而非 `build.extra_flags`——后者在 esp32 平台展开后含 `-DARDUINO_HOST_OS="linux"` 这类带引号值，塞进 `bash -lc '...'` 需要二次引号转义，易被 Windows/WSL 两侧 argv 拆分破坏；而 `compiler.*.extra_flags` 平台默认为空、值无空格无引号，可安全内联（两条路径最终都把宏送到全部 C/C++ 编译单元）。
+  - 产物：编译成功后自动拷出 `MUS4_FW_<tag>.bin`（省略 `-BinTag` 时按 `-D MUS4_BOARD_*` 推断），与 `arduino-cli.py --bin-tag` 同名规则；拷贝发生在回同步之后，Windows 侧 `build/` 直接可取。
+  - 文档：双语 README「Windows + WSL 加速构建」补 `-D MUS4_BOARD_B` 示例。
+  - 测试同步：版本断言 v1.10.14 → v1.10.15 + changelog 链补 v1.10.15；`test_board_profile_selects_communication_layout` 新增 WSL 封装断言（别名 `-D`、追加语义、`--show-properties` 读回、注入点与产物后缀推断）。
+  - 验证边界：本次开发机为 Linux（无 PowerShell），WSL 脚本仅通过括号/引号平衡检查与 pytest 静态断言验证，**实际 -D 编译需在 Windows + WSL 环境回归一次**。
+  - OTA：合入后刷车，版本号 `BuildInfo.h` v1.10.15。
+
+## 2026-10-07 v1.10.14
+
+- feat(config): 主控板通信档案 `BoardProfile.h`——两块主控板的串口角色差异收敛到单一定义点，切换走构建参数，不再改任何入库文件
+  - 背景（用户需求）：`MUS4_SWAP_SERIAL0_SERIAL1`（v1.10.13）用于切换到另一块主控板的通信配置，此前只能手工注释 `FirmwareConfig.h`——每次切换都产生 git diff、容易忘记改回而误提交、两块板无法在同一工作区共存。
+  - 新增 `libraries/mus4_core/src/BoardProfile.h`（唯一定义点）：选择优先级 `-DMUS4_BOARD_B` > 本机 gitignored `BoardProfile.local.h` > 默认板 A（当前主控板，定义对调宏 = 线上行为不变）；两块板同时指定触发 `#error`；文件头写明"必需配置默认值必须 tracked"（v1.8.77 事故教训）。
+  - `FirmwareConfig.h`：改为 `#include "BoardProfile.h"`，不再直接定义对调宏（切换点唯一）。
+  - `arduino-cli.py`：新增 `-D/--define`（兼容 `-D X` 与 `-DX` 写法）与 `--bin-tag`（生成 `MUS4_FW_<tag>.bin`，省略时按 `-D MUS4_BOARD_*` 自动推断板型后缀）。**`-D` 是追加不是覆盖**：先 `--show-properties` 读回平台解析后的 `build.extra_flags`（`-DESP32=ESP32`、`-DARDUINO_HOST_OS`、`-DARDUINO_USB_CDC_ON_BOOT` 等）再把自定义宏拼到其后——编译矩阵实测：直接覆盖会抹掉平台宏，FastLED 随即认错平台报「This platform isn't recognized by FastLED... yet」，板 B 首次编译正是这样失败的。
+  - `tools/build_profiles.sh`（新增）：编译矩阵，板 A/B 各编一次 → `build/boardA/MUS4_FW_boardA.bin`、`build/boardB/MUS4_FW_boardB.bin`（独立 build 目录，避免交叉污染）。
+  - `.gitignore`：新增 `*.local.h`——选择动作与本机微调永不入库；两块板因此共存于同一条 `main` 分支、零 git diff（不采用 branch-per-board）。
+  - 文档同步：双语 README 新增「按主控板划分的串口角色 / Serial roles per host board」小节（角色表 + 构建命令 + 工程纪律），引脚表与遥测段落按档案标注，Arduino CLI 示例补 `-D`；`docs/Guide/esp32-serial-topology.md` 新增同款小节、§1/§2 标题标注档案口径、配置键表与相关文件表补 BoardProfile 行、数据流图 `TUI tui(Serial)` 改为角色名 `TUI tui(serialConsole)`。
+  - 测试同步：版本断言 v1.10.13 → v1.10.14 + changelog 链补 v1.10.14；`test_serial_role_swap_macro_routes_telemetry` 改为断言"宏只在 BoardProfile.h、FirmwareConfig.h 仅引入"；新增 `test_board_profile_selects_communication_layout`（优先级 / 互斥守卫 / A-B 分支语义 / `*.local.h` 忽略 / `-D` 与产物后缀透传 / 矩阵脚本 / 双语 README 与拓扑文档同步 / 运行时方案留档）。
+  - **第 5 步（NVS 运行时切换：单镜像免重刷伺候两块板）已设计未实现**，方案、影响面清单与验收清单记录在 `docs/Plan/主控板档案-NVS运行时切换方案.md`，待出现"频繁互换且不愿重刷"的真实需求时启动。
+  - 验证：pytest 371 + 31 subtests 全绿；板 A / 板 B 双档案编译通过（min_spiffs）。
+  - OTA：合入后刷车，版本号 `BuildInfo.h` v1.10.14。
+
+## 2026-10-02 v1.10.13
+
+- feat(serial): 新增 `MUS4_SWAP_SERIAL0_SERIAL1` 宏，支持 Serial0（USB Type-C）与 Serial1（TTL 16/17）角色对调——**需要从 USB Type-C 口输出主遥测信息时切换**（当前固件默认即为对调状态）
+  - `libraries/mus4_core/src/FirmwareConfig.h`：新增开关宏并启用。定义后主遥测端口（上行 `T..S..`/`M:P`/`$IMU` + 下行 `<t>:<s>`）改走 USB Type-C，日志/ANSI TUI/本地命令控制台改走 TTL RX1=16/TX1=17；注释掉宏即恢复原布局（遥测走 TTL、控制台走 USB）。硬件初始化（引脚/波特率）不随角色变化。
+  - 新增 `libraries/mus4_core/src/SerialRole.h`：`serialTelemetry`/`serialConsole` 两个角色引用的声明 + `serialRoleSourceFor()` 角色化 WebLog 源标签——主遥测端口恒记 `serial1`（命中 `SERIAL1_WEB_LOG_CAPACITY=64` 专用高吞吐环形缓冲），控制台端口恒记 `serial`；物理口对调后标签不漂移，避免 60Hz 遥测帧在对调模式下涌入通用 64 槽日志环挤掉一般日志。
+  - `MUS4_FW.ino`：定义两个角色引用（`#ifdef` 分支绑定 Serial/Serial1）；`TUI tui(serialConsole)`；主遥测单次 `write` 走 `serialTelemetry`；开机 banner 按模式分流（对调后输出 `ESP32 Receiver Telemetry Ready! (USB, roles swapped)`）；对调模式下 `Serial.setTxBufferSize(1024)` 前置于 `Serial.begin()`（100Hz IMU + 60Hz T/S 改走 UART0 后沿用 v1.7.34 结论：默认 256B TX 缓冲会溢出）；`ENABLE_SERIAL2_ECHO_TO_SERIAL0` 调试透传与 `#ifdef DEBUG` RC 打印改绑控制台端口（宏名不变）。
+  - `libraries/mus4_log/src/Mus4Log.cpp`：`LOG_SERIAL` 目标输出改绑 `serialConsole`（默认行为不变）。
+  - `libraries/mus4_command/src/SerialLineReader.cpp`：`serialSourceFor()` 改为角色判定（默认行为不变）。
+  - 测试同步：`tests/test_firmware_feature_flags.py` 版本断言 v1.10.0 → v1.10.13（合并时条目重编号）；`Serial1.write((const uint8_t*)s1Buf` 两处断言随角色化改写为 `serialTelemetry.write(...)`；新增 `test_serial_role_swap_macro_routes_telemetry`（宏已定义、SerialRole.h 角色绑定、TUI/遥测 write/banner 走角色引用、WebLog 源标签角色化）。
+  - 注：Serial2（19/18，配网/Auth/PING 通道）不参与对调；对调模式下 USB Type-C 同时承担主遥测，固件烧录前需停掉占用串口的上位机。
 
 ## 2026-10-02 v1.10.12
 

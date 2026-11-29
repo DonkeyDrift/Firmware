@@ -1,0 +1,120 @@
+"""一键固件更新（v1.10.18）：mus4_update 库 / Web API / 开机自动安装 / 前端顶栏按钮
+的源码级断言（沿用本仓库 feature-flag 测试范式：断言关键实现片段存在且次序正确）。"""
+
+import pathlib
+import re
+
+PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[1]
+UPDATER_H = PROJECT_ROOT / "libraries" / "mus4_update" / "src" / "FirmwareUpdater.h"
+UPDATER_CPP = PROJECT_ROOT / "libraries" / "mus4_update" / "src" / "FirmwareUpdater.cpp"
+WEB_SERVER = PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleServer.cpp"
+WEB_ASSETS = PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleAssets.h"
+SKETCH = PROJECT_ROOT / "MUS4_FW.ino"
+CONFIG = PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "FirmwareConfig.h"
+PUBLISH = PROJECT_ROOT / "tools" / "publish_release.py"
+
+
+def test_config_defines_auto_update_gate_and_repo():
+    source = CONFIG.read_text(encoding="utf-8")
+    assert "#define ENABLE_FIRMWARE_AUTO_UPDATE" in source
+    assert '#define MUS4_UPDATE_REPO_DEFAULT "DonkeyDrift/Firmware"' in source
+
+
+def test_updater_stages_with_seed_semantics_and_pending_flag():
+    source = UPDATER_CPP.read_text(encoding="utf-8")
+    # 下载后补种语义：Update.end(true) 后把启动标志拨回当前运行槽位（重试一次）
+    assert "esp_ota_set_boot_partition(running)" in source
+    # NVS 待装标志（namespace "mus4"，与固件其它偏好转key风格一致）
+    assert '"upd_pending"' in source
+    assert '"upd_pending_tag"' in source
+    assert '"upd_channel"' in source
+    # 摘要校验：digest 存在即强制校验，格式不符拒绝下载
+    assert 'target.digest.startsWith(prefix)' in source
+    assert '"sha256 mismatch (release digest)"' in source
+    assert '"asset digest format invalid, refusing"' in source
+    # TLS 堆门限（CloudReporter 经验）与低堆零分配跳过
+    assert "heap_caps_get_free_size(MALLOC_CAP_8BIT)" in source
+    assert "heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)" in source
+    # 版本比较容忍 v 前缀；Beta 渠道按 semver 取最新 prerelease
+    assert "semverGreater(" in source
+    assert "prerelease" in source
+    assert "/releases?per_page=10" in source
+    assert "/releases/latest" in source
+
+
+def test_updater_yields_to_manual_ota_and_park_guard():
+    source = UPDATER_CPP.read_text(encoding="utf-8")
+    # 下载写闪存期间 Park Locked + 故障灯效，结束归还
+    assert "forceWifiOtaParkLocked()" in source
+    assert "startLedOtaGlitch()" in source
+    assert "stopLedOtaGlitch()" in source
+    assert "otaRuntime.parkGuardActive = false" in source
+    # 手动优先：让位钩子清目标与待装标志，中止标志被 worker 消费（不残留误中止后续下载）
+    assert "void noteManualOverride()" in source
+    assert "pendingFlagClear();" in source
+    assert "if (s_abortRequested) s_abortRequested = false;" in source
+
+
+def test_boot_applies_staged_install_before_partition_cleanup():
+    sketch = SKETCH.read_text(encoding="utf-8")
+    assert "#include \"FirmwareUpdater.h\"" in sketch
+    assert "mus4update::loadUpdateChannelPreference();" in sketch
+    assert "mus4update::consumePendingBootInstall()" in sketch
+    assert "mus4update::updateFirmwareUpdater();" in sketch
+    # 次序：偏好加载在 Web 控制台启动前；待装检查在 OTA 分区清理之后立即执行，
+    # 且检查通过时立即重启进入暂存固件（断电重启的自动安装路径）
+    assert sketch.index("loadUpdateChannelPreference();") < sketch.index("setupWifiConsole();")
+    consume_at = sketch.index("mus4update::consumePendingBootInstall()")
+    restart_at = sketch.index("ESP.restart();", consume_at)
+    assert restart_at - consume_at < 200
+
+
+def test_web_console_update_api_registered_and_install_restarts():
+    source = WEB_SERVER.read_text(encoding="utf-8")
+    for route in [
+        '"/api/update-status"',
+        '"/api/update-check"',
+        '"/api/update-install"',
+        '"/api/update-channel"',
+    ]:
+        assert route in source
+    install_at = source.index("static void handleWifiWebUpdateInstall()")
+    install_body = source[install_at:install_at + 2400]
+    # 安装端点与手动 OTA 同款鉴权；未暂存 409；切槽前 Park Locked；成功后重启
+    assert "isWifiWebUpdateAuthOk()" in install_body
+    assert "NACK:NO_STAGED_UPDATE" in install_body
+    assert "forceWifiOtaParkLocked()" in install_body
+    assert "ESP.restart();" in install_body
+    # 手动 OTA 上传与手动切槽都先让一键更新让位
+    assert source.count("mus4update::noteManualOverride()") >= 2
+
+
+def test_web_console_frontend_button_states_and_settings_row():
+    source = WEB_ASSETS.read_text(encoding="utf-8")
+    # 顶栏按钮：版本号前、椭圆胶囊展开、下载百分比、staged 安装态样式
+    assert 'id="updBtn"' in source
+    assert source.index('id="updBtn"') < source.index('id="versionLabel"')
+    assert ".updBtn.expanded" in source
+    assert "updPct" in source
+    assert ".updBtn.staged" in source
+    # 轮询接入初始化序列；自适应节奏函数存在
+    assert "pollUpdateStatus();scheduleUpdPoll();" in source
+    assert "function scheduleUpdPoll()" in source
+    # 设置页渠道行与切换函数
+    assert 'id="updChannelGroup"' in source
+    assert "setUpdateChannel('stable')" in source
+    assert "setUpdateChannel('beta')" in source
+    assert 'data-i18n="settings.update"' in source
+    # i18n zh/en 键完全成对（15 个 upd/toast.upd 键）
+    zh = set(re.findall(r"I18N\.zh\['((?:toast\.)?upd\.[^']+)'\]", source))
+    en = set(re.findall(r"I18N\.en\['((?:toast\.)?upd\.[^']+)'\]", source))
+    assert zh and zh == en
+    # 确认弹窗带版本号占位符替换
+    assert "upd.confirmTitle" in source and "%V" in source
+
+
+def test_publish_script_encodes_release_convention():
+    source = PUBLISH.read_text(encoding="utf-8")
+    assert 'PRERELEASE_BRANCH = "Tony"' in source
+    assert 'STABLE_BRANCH = "main"' in source
+    assert "MUS4_FW.ino.bin" in source

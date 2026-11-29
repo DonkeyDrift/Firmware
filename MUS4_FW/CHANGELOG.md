@@ -12,6 +12,13 @@
   - 发布脚本（新增 `tools/publish_release.py` + `tests/test_publish_release.py` 6 项）：读 BuildInfo 版本 → `arduino-cli.py -c` 编译 → 校验 tag 未存在 → 按当前分支决定渠道（Tony→`--prerelease --target Tony`；main→stable；其它分支拒绝，`--force-channel` 可覆盖）→ `gh release create vX.Y.Z build/MUS4_FW.ino.bin`，release notes 取 CHANGELOG 对应版本小节；支持 `--skip-build`/`--dry-run`。
   - 验证：全量 pytest 通过（新增 6 项发布脚本测试）；固件编译经 PR CI（本地无 arduino-cli，ESP32 core 钉 3.3.12）。
 
+## 2026-11-29（WebSocket 客户端上限边界修复，车上固件版本不升级）
+
+- fix(web): WebSocket 连接上限差一，第三个客户端会挤掉最早连接（Issue #207）
+  - `libraries/mus4_web/src/WebTelemetry.cpp`：`AsyncWebSocket::_newClient()` 先加入新客户端再触发 `WS_EVT_CONNECT`，因此 `count()` 已包含新连接；拒绝条件由 `>` 改为 `>=`，达到上限时关闭新客户端，保留已有连接。
+  - `tests/test_firmware_feature_flags.py`：修正把错误比较写入断言的既有契约测试，新增“先入表再触发连接事件 + 达到上限关闭新连接”的边界回归；修复前 2 failed，修复后通过。
+  - 验证：固件全量 **455 passed + 31 subtests**；隔离 Arduino CLI 1.6.0 + ESP32 3.3.12 核心真实编译通过，`build/MUS4_FW.ino.bin` 1.6MiB，SHA-256 `3114c848adc6dbfb4c625b704d92b19acd1fd14ad3f2519dc937546bc5c0dd85`。BuildInfo 保持 v1.10.17。
+
 ## 2026-11-29 审计修复批次（工具/镜像/低风险固件修复，版本不升级）
 
 - fix(policy,auth,web,wifi,tools): 审计发现的 6 处缺陷修复——无线控制台策略镜像与固件匹配语义对齐、AUTH 参数等待超时 millis 回绕失效、WebLogBuffer 跨任务竞态、STA IP AP 名跨任务堆 String、pilot 推理工具 ACK 死等

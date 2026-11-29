@@ -148,9 +148,8 @@ static void handleWifiWebSocketEvent(AsyncWebSocket* server, AsyncWebSocketClien
             client->close();
             return;
         }
-        // 允许最多 WIFI_WEB_SOCKET_MAX_CLIENTS 个并发 telemetry 客户端；
-        // 超过上限时关闭新连接，让前台标签保持高效 WS，而不是被迫回退到 HTTP 轮询。
-        if (wifiWebSocket.count() > WIFI_WEB_SOCKET_MAX_CLIENTS) {
+        // count() 已包含新客户端；达到上限时拒绝它，保留已有连接。
+        if (wifiWebSocket.count() >= WIFI_WEB_SOCKET_MAX_CLIENTS) {
             client->close();
             return;
         }

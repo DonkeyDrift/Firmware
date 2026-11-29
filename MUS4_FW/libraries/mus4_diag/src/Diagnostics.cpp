@@ -68,13 +68,13 @@ bool runRegression()
 
 bool runStress()
 {
-    uint32_t errs0 = serial0Buf.errors;
+    uint32_t errs0 = serialBufSnapshot(serial0Buf).errors;
     for (int i = 0; i < 50; i++)
     {
         int tt, ss, seq;
         processLine(String("999:999"), &tt, &ss, &seq);
     }
-    mus4Logf("stress", "STRESS: errors_delta=%lu", serial0Buf.errors - errs0);
+    mus4Logf("stress", "STRESS: errors_delta=%lu", serialBufSnapshot(serial0Buf).errors - errs0);
     return true;
 }
 #endif

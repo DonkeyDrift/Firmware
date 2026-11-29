@@ -1883,7 +1883,7 @@ def test_wifi_ota_status_helpers_are_split_from_sketch():
     assert "return !os.inProgress;" in ota_source
     assert "line.substring(11).equals(WIFI_CONSOLE_AP_PASSWORD)" in ota_source
     assert "out.println(\"NACK:AUTH_REQUIRED\")" in ota_source
-    assert "sb.errors++" in ota_source
+    assert "serialBufIncrementErrors(sb);" in ota_source
     assert "os.lastProgressPct = 0" in ota_source
     assert "OTA_READY ip=%s port=%u ttl_ms=%lu" in ota_source
     assert "mus4LogLine(\"ota\", \"ready: local\")" in ota_source
@@ -1900,7 +1900,7 @@ def test_wifi_ota_status_helpers_are_split_from_sketch():
     assert "out.println(\"NACK:AUTH_REQUIRED\")" in ota_source
     assert "if (car_output.park != PARK_LOCKED)" in ota_source
     assert "out.println(\"NACK:PARK_REQUIRED\")" in ota_source
-    assert "wifiConsoleBuf.errors++" in ota_source
+    assert ota_source.count("serialBufIncrementErrors(wifiConsoleBuf);") == 2
     assert "mus4LogLine(\"ota\", webDevMode ? \"ready: web_dev\" : \"ready\")" in ota_source
     assert "if (ws.devModeEnabled) keepDevModeOtaWindowActive(os, ws)" in ota_source
     assert "if (!os.windowOpen) return" in ota_source

@@ -58,12 +58,12 @@ void openWifiOtaWindow(Print& out, WirelessCommandOrigin origin, OtaRuntimeState
     bool webDevMode = ws.devModeEnabled && origin == WIRELESS_ORIGIN_WEB;
     if (!webDevMode && !ws.consoleAuthenticated && !isWirelessConsoleAuthDisabled()) {
         out.println("NACK:AUTH_REQUIRED");
-        wifiConsoleBuf.errors++;
+        serialBufIncrementErrors(wifiConsoleBuf);
         return;
     }
     if (car_output.park != PARK_LOCKED) {
         out.println("NACK:PARK_REQUIRED");
-        wifiConsoleBuf.errors++;
+        serialBufIncrementErrors(wifiConsoleBuf);
         return;
     }
     os.parkGuardActive = true;
@@ -81,7 +81,7 @@ void openLocalWifiOtaWindow(const String& line, Print& out, SerialBuf& sb, OtaRu
 {
     if (!line.substring(11).equals(WIFI_CONSOLE_AP_PASSWORD)) {
         out.println("NACK:AUTH_REQUIRED");
-        sb.errors++;
+        serialBufIncrementErrors(sb);
         return;
     }
     os.parkGuardActive = true;

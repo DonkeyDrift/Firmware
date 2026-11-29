@@ -249,13 +249,13 @@ bool dispatchCommandLine(const String& line, Print& out, SerialBuf& sb, bool pil
             if (seq >= 0) out.printf("ACK:%d\n", seq);
             else out.println("ACK");
         }
-        sb.frames++;
+        serialBufIncrementFrames(sb);
     } else {
         if (!pilotSilent) {
             if (seq >= 0) out.printf("NACK:%d\n", seq);
             else out.println("NACK");
         }
-        sb.errors++;
+        serialBufIncrementErrors(sb);
     }
     return ok;
 }

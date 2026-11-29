@@ -2,6 +2,11 @@
 
 ## 2026-11-29 v1.10.18
 
+- fix(stats): 无线控制台帧/错误计数器跨任务原子自增与一致快照（Issue #211）
+  - `SerialBuf.frames/errors` 原为普通 `uint32_t`，`wifiConsoleBuf` 同时由主 loop（TCP 控制台/溢出）与 `wifi_web` 任务（Web 命令/OTA 拒绝）直接 `++`；并发读改写会丢失计数，STATUS 双字段直接读取也不是一致快照。
+  - 新增 `SerialBufferTypes.h/.cpp` 统一 `serialBufIncrementFrames/Errors` 与 `serialBufSnapshot`，用单个 `portMUX` 短临界区保护；`CommandDispatcher`、`WirelessConsole`、`WifiOta`、`WifiManager` 全部改走 helper，STATUS 与 STRESS 诊断改一致快照。仅统计路径，不改命令解析、控制输出、Park/OTA 安全语义。
+  - 新增 `tests/test_serial_buffer_counters.py` 5 项契约测试（helper 声明/定义、临界区范围、生产写入无直接自增、STATUS 快照、诊断快照）；同步 OTA 旧源码形状断言。全量 pytest **477 passed + 31 subtests**；本地无 arduino-cli，双板编译随 PR CI 验证，实车验证待补。
+
 - feat(ota): 一键固件更新——Web Console 自动查 GitHub Releases 新版本并后台下载暂存（补种到对面 OTA 槽位），顶栏下载按钮点按展开为椭圆显示下载百分比，下载完成后用户点「重启安装」一键切槽重启；直接断电/复位重启时开机自动完成暂存安装；设置页新增「固件更新」行可切换 Stable / Beta 更新来源
   - 背景（对齐 DonkeyDrift/gym-donkeycar `simulator_updater` 的分阶段更新模型）：固件此前只有手动 OTA 上传（Web Console /update 页 + ArduinoOTA），没有"发现新版本→自动下载→择机安装"的通道；同时 DonkeyDrift/Firmware 仓库尚无任何 Release，需一并建立发布约定：**tag vX.Y.Z 与 BuildInfo.h 版本一致、资产名固定 `MUS4_FW.ino.bin`、Tony 分支发布为 prerelease（Beta 渠道）、main 分支发布为 stable（GitHub latest）**，配套新增发布脚本。
   - 新增 `libraries/mus4_update`（`FirmwareUpdater.h/.cpp`，依赖 mus4_core/mus4_log/mus4_ui/mus4_wifi）：独立 core0 worker（`ota-update`，8KB 栈、优先级 1，参照 CloudReporter 的 TLS 会话即用即弃与低堆门限经验——free8≥64KB 且 max_blk≥40KB 才发起 HTTPS）。查新走 `releases/latest`（Stable）或 `releases?per_page=10` 过滤 prerelease 取 semver 最新（Beta，按 tag 排序规避 created_at 乱序）；流式 JSON 扫描（不整读几十 KB 的 releases 列表进堆）；版本比较容忍 v 前缀与 -后缀。发现新版本即自动下载：HTTPClient 严格跟随重定向到 objects.githubusercontent.com，1KB 分块流式写入对面槽位（`Update.begin/write/end(true)`），流式 mbedtls sha256 对照资产 `digest`（`sha256:<hex>` 存在即强制校验，不匹配拒绝暂存）；写完按补种语义把启动标志拨回当前槽位（`?boot=0` 同款，含拨回失败重试一次与 #183 高显著度告警），NVS 置 `upd_pending`+`upd_pending_tag` 待装标志。下载失败退避 60s→120s→300s 封顶重查重下；重启后由 NVS 标志恢复 STAGED 内存态，渠道最新版已暂存时不重复下载。

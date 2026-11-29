@@ -638,8 +638,9 @@ def test_apply_wifi_sta_credentials_restores_ap_before_begin():
     assert apply_body.index("startWifiApServices") < apply_body.index("WiFi.begin")
     # v1.7.21：mode 切换后需要一小段时间让 STA netif 完成重建，否则 WiFi.begin()
     # 拿不到信道导致 timeout。
-    assert "delay(50)" in apply_body
-    assert apply_body.index("WiFi.mode(WIFI_AP_STA)") < apply_body.index("delay(50)") < apply_body.index("WiFi.begin")
+    # v1.10.16：delay(50) → wifiYieldDelay(50)（非阻塞，yield 循环）。
+    assert "wifiYieldDelay(50)" in apply_body
+    assert apply_body.index("WiFi.mode(WIFI_AP_STA)") < apply_body.index("wifiYieldDelay(50)") < apply_body.index("WiFi.begin")
 
 
 def test_web_console_serial_log_display_is_limited_to_20_lines():
@@ -1263,7 +1264,7 @@ def test_serial1_telemetry_has_dedicated_web_log_buffer():
     assert "if (shouldEmitSerial1Telemetry(otaRuntime)) {" in sketch_source
     # v1.7.33 起 T<t>S<s> 与 $IMU、M:P 统一拼入 s1Buf 后一次性 Serial1.write 发出，
     # 不再使用单独的 Serial1.print(telem)。
-    assert "Serial1.write((const uint8_t*)s1Buf" in sketch_source
+    assert "serialTelemetry.write((const uint8_t*)s1Buf" in sketch_source
     assert "car_output.mode == CAR_MODE_MANUAL" in sketch_source
 
     # Dedicated compact buffer for high-rate Serial1 telemetry.
@@ -1318,7 +1319,7 @@ def test_serial1_uplink_matches_host_pilot_protocol():
     assert "IMU_TELEMETRY_INTERVAL_MS" in sketch_source
     assert "char s1Buf[512]" in sketch_source
     assert "snprintf(s1Buf + s1Len, sizeof(s1Buf) - s1Len," in sketch_source
-    assert "Serial1.write((const uint8_t*)s1Buf" in sketch_source
+    assert "serialTelemetry.write((const uint8_t*)s1Buf" in sketch_source
     # MPU 未在线时静默：必须显式判 valid。
     assert "mpu6050Data.valid" in sketch_source
     # $IMU 文本流不能镜像进 Web Console 日志窗口：100Hz JSON 会顶爆 AsyncWebSocket
@@ -5907,6 +5908,126 @@ def test_wifi_sta_history_retry_window_accepts_unconfigured_sta():
     assert "wifiStaHistoryCount() > 0" in window
     # 历史为空时仍由函数体内既有兜底分支拦截，不会空转扫描
     assert "if (wifiStaHistoryCount() == 0)" in retry_body
+
+
+def test_serial_role_swap_macro_routes_telemetry():
+    """v1.10.1 起 MUS4_SWAP_SERIAL0_SERIAL1 支持 Serial0(USB) 与 Serial1(TTL) 角色对调：
+
+    - 需要从 USB Type-C 口输出主遥测信息时必须启用（当前固件默认启用）。
+    - 角色引用 serialTelemetry/serialConsole 声明于 mus4_core/SerialRole.h，
+      定义在 sketch；主遥测单次 write、TUI、mus4Log SERIAL 目标均按角色路由。
+    - WebLog 源标签按角色归类（serialRoleSourceFor），物理口对调后
+      "serial1" 标签仍命中 SERIAL1 专用高吞吐环形缓冲。
+    """
+    sketch_source = MUS4_SKETCH.read_text(encoding="utf-8")
+    config_source = (PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "FirmwareConfig.h").read_text(encoding="utf-8")
+    role_header = (PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "SerialRole.h").read_text(encoding="utf-8")
+    log_source = (PROJECT_ROOT / "libraries" / "mus4_log" / "src" / "Mus4Log.cpp").read_text(encoding="utf-8")
+    reader_source = (PROJECT_ROOT / "libraries" / "mus4_command" / "src" / "SerialLineReader.cpp").read_text(encoding="utf-8")
+
+    # 对调宏由"主控板档案"决定：FirmwareConfig.h 只引入 BoardProfile.h，
+    # 切换点唯一；默认档案（板 A = 当前主控板）定义该宏 → 遥测走 USB Type-C。
+    profile_source = (PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "BoardProfile.h").read_text(encoding="utf-8")
+    assert '#include "BoardProfile.h"' in config_source
+    assert "#define MUS4_SWAP_SERIAL0_SERIAL1" not in config_source   # 不允许第二处定义
+    assert "#define MUS4_SWAP_SERIAL0_SERIAL1" in profile_source
+    # 对调分支：遥测=Serial、控制台=Serial1；默认分支相反。
+    assert "#ifdef MUS4_SWAP_SERIAL0_SERIAL1" in role_header
+    assert "extern HardwareSerial& serialTelemetry;" in role_header
+    assert "extern HardwareSerial& serialConsole;" in role_header
+    assert "inline const char* serialRoleSourceFor(HardwareSerial& ser)" in role_header
+
+    assert "#ifdef MUS4_SWAP_SERIAL0_SERIAL1" in sketch_source
+    assert "HardwareSerial& serialTelemetry = Serial;" in sketch_source
+    assert "HardwareSerial& serialConsole   = Serial1;" in sketch_source
+    # TUI 与遥测发送走角色引用，不允许再直绑物理口。
+    assert "TUI tui(serialConsole);" in sketch_source
+    assert "TUI tui(Serial);" not in sketch_source
+    assert "serialTelemetry.write((const uint8_t*)s1Buf" in sketch_source
+    # 对调模式下 USB(UART0) 承载高频遥测：TX 缓冲扩容必须先于 begin()（v1.7.34 结论）。
+    assert re.search(r"MUS4_SWAP_SERIAL0_SERIAL1\s*\n?\s*Serial\.setTxBufferSize\(1024\)", sketch_source) or \
+        re.search(r"#ifdef MUS4_SWAP_SERIAL0_SERIAL1.*?Serial\.setTxBufferSize\(1024\).*?#endif", sketch_source, re.DOTALL)
+    # mus4Log 的 SERIAL 目标与 WebLog 源标签均角色化。
+    assert "serialConsole.println(\"[\" + String(source) + \"] \" + line);" in log_source
+    assert "return serialRoleSourceFor(ser);" in reader_source
+
+
+def test_board_profile_selects_communication_layout():
+    """两块主控板的通信方式由编译期档案 BoardProfile.h 选择（板 A 默认）。
+
+    设计约束（维护两块主控板 + 一条 main 分支的关键）：
+    - 选择优先级：命令行 -D > 本地 BoardProfile.local.h（gitignored）> 默认板 A；
+    - 必需配置的默认值必须留在入库文件里——v1.8.77 事故：默认值放进 gitignored
+      文件，干净 clone 里整块代码被静默编译掉；
+    - 切换不修改任何入库文件（零 git diff），两块板因此可共存于同一条 main 分支；
+    - arduino-cli.py 负责 -D 透传与产物板型后缀，tools/build_profiles.sh 是编译矩阵；
+    - 运行时（NVS）切换已设计未实现：docs/Plan/主控板档案-NVS运行时切换方案.md。
+    """
+    profile = (PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "BoardProfile.h").read_text(encoding="utf-8")
+    config_source = (PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "FirmwareConfig.h").read_text(encoding="utf-8")
+    gitignore = (PROJECT_ROOT / ".gitignore").read_text(encoding="utf-8")
+    wrapper = (PROJECT_ROOT / "arduino-cli.py").read_text(encoding="utf-8")
+    matrix = (PROJECT_ROOT / "tools" / "build_profiles.sh").read_text(encoding="utf-8")
+    plan_doc = PROJECT_ROOT / "docs" / "Plan" / "主控板档案-NVS运行时切换方案.md"
+    readme = (PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
+    readme_zh = (PROJECT_ROOT / "README.zh-CN.md").read_text(encoding="utf-8")
+    topology = (PROJECT_ROOT / "docs" / "Guide" / "esp32-serial-topology.md").read_text(encoding="utf-8")
+
+    # 1) 切换点唯一：FirmwareConfig.h 只引入档案，宏只在档案里定义一次
+    assert '#include "BoardProfile.h"' in config_source
+    assert "#define MUS4_SWAP_SERIAL0_SERIAL1" not in config_source
+    assert profile.count("#define MUS4_SWAP_SERIAL0_SERIAL1") == 1
+
+    # 2) 选择优先级：本地覆盖（只能覆盖）→ 默认板 A，且两块板互斥有守卫
+    assert '#include "BoardProfile.local.h"' in profile
+    assert "#if !defined(MUS4_BOARD_A) && !defined(MUS4_BOARD_B)" in profile
+    assert "#define MUS4_BOARD_A 1" in profile
+    assert '#error "MUS4_BOARD_A 与 MUS4_BOARD_B 只能选其一' in profile
+
+    # 3) 板型分支语义：板 A（当前主控板，默认）定义对调宏，板 B 不定义
+    branches = re.search(
+        r"#ifdef MUS4_BOARD_A\n(?P<a>.*?)#else\n(?P<b>.*?)#endif",
+        profile,
+        re.DOTALL,
+    )
+    assert branches, "档案必须用 #ifdef MUS4_BOARD_A / #else 表达两块板"
+    assert "#define MUS4_SWAP_SERIAL0_SERIAL1" in branches.group("a")
+    assert "#define MUS4_SWAP_SERIAL0_SERIAL1" not in branches.group("b")
+
+    # 4) 选择动作永不入库：本地覆盖文件被 git 忽略
+    assert "*.local.h" in gitignore
+
+    # 5) 构建工具：-D 透传 + 产物板型后缀（MUS4_FW_boardA.bin / MUS4_FW_boardB.bin）
+    assert "'-D', '--define'" in wrapper
+    assert "build.extra_flags=" in wrapper
+    # 5b) WSL 封装同样支持切板型（v1.10.15）：别名 -D、追加语义、注入点、产物后缀
+    wsl_wrapper = ARDUINO_WSL_SCRIPT.read_text(encoding="utf-8")
+    assert '[Alias("D")]' in wsl_wrapper
+    assert "[string[]]$Define" in wsl_wrapper
+    assert "[string]$BinTag" in wsl_wrapper
+    assert "--show-properties" in wsl_wrapper
+    assert "compiler.cpp.extra_flags" in wsl_wrapper
+    assert "$definePropertyArg" in wsl_wrapper          # 注入到 WSL 编译命令
+    assert 'StartsWith("MUS4_BOARD_")' in wsl_wrapper   # 产物后缀自动推断
+    # -D 必须是「追加」而非「覆盖」：先读回平台解析后的原值再拼接，
+    # 否则会抹掉 -DESP32=ESP32 等平台宏，FastLED 会因认错平台而编译失败。
+    assert "--show-properties" in wrapper
+    assert "expanded_build_extra_flags" in wrapper
+    assert "--bin-tag" in wrapper
+
+    # 6) 编译矩阵脚本覆盖两块板
+    assert "-D MUS4_BOARD_B" in matrix
+    assert "--bin-tag boardA" in matrix
+    assert "--bin-tag boardB" in matrix
+
+    # 7) 第 5 步（NVS 运行时切换）已设计未实现，必须留档
+    assert plan_doc.exists(), "运行时切换方案必须记录在 docs/Plan 下"
+    assert plan_doc.read_text(encoding="utf-8").count("- [ ]") >= 5
+
+    # 8) 文档同步：双语 README 与串口拓扑指南都要写清两块板
+    for doc_text in (readme, readme_zh, topology):
+        assert "MUS4_BOARD_B" in doc_text
+        assert "BoardProfile" in doc_text
 
 
 def test_pilot_stream_failsafe_stamps_last_frame_ms():

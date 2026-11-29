@@ -1,5 +1,16 @@
 #pragma once
 
+// ── 主控板通信档案入口 ────────────────────────────────────────────────────────
+// 串口角色对调开关 MUS4_SWAP_SERIAL0_SERIAL1 不再直接写在这里，而是由
+// BoardProfile.h 按"主控板型号"决定（两块主控板的串口接线不同）：
+//   python3 arduino-cli.py -c                 ← 板 A（当前主控板，默认）
+//   python3 arduino-cli.py -c -D MUS4_BOARD_B ← 板 B（另一块主控板）
+// 切换走构建参数（-D）或本机 gitignored 的 BoardProfile.local.h：不改本文件、
+// 不产生 git diff、两块板的配置可同时存在于同一份代码里。
+// 档案定义与选择优先级、以及"必需配置默认值必须 tracked"的纪律（v1.8.77 事故）
+// 见 BoardProfile.h；角色映射的唯一实现点见 SerialRole.h。
+#include "BoardProfile.h"
+
 #define ENABLE_WIFI_CONSOLE
 #ifdef ENABLE_WIFI_CONSOLE
 #define ENABLE_WIFI_WEBSOCKET_TELEMETRY

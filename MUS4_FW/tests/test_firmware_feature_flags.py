@@ -3596,6 +3596,19 @@ def test_wifi_softap_uses_explicit_ipv4_gateway_configuration():
     assert "startWifiApServices(\"AP started\"" in setup_body
 
 
+def test_wifi_console_retry_skips_active_sta_attempt():
+    """console 重试走完整 setupWifiConsole（含 WIFI_OFF + 阻塞扫描），
+    STA 握手/凭据应用进行中不得打断——connecting/apply 均有超时兜底，
+    此处跳过只会推迟重试，不会永久挂起。"""
+    source = firmware_source_text()
+    body = re.search(
+        r"void updateWifiConsole\(\)\s*\{(?P<body>.*?)\n\}",
+        source,
+        re.DOTALL,
+    ).group("body")
+    assert "!wifiStaConnected && !wifiStaConnecting && !wifiStaApplyPending" in body
+
+
 def test_sta_disconnect_restores_ap_after_grace():
     """STA 脱离 WL_CONNECTED 后等待 WIFI_STA_GRACE_DOWN_MS=1000ms，由 updateWifiSta
     调用 restoreApAfterStaLost() 确保 AP 兜底；底层保持 WIFI_AP_STA 不变，避免

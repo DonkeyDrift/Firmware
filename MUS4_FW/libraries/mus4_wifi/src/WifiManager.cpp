@@ -1427,7 +1427,11 @@ void updateWifiConsole()
         // 重新拉起整个 console（那会把 AP 又开回来，破坏互斥语义）。
         // v1.7.21 调整：STA 在线即认为不需要重试 console；其它情况（包括开机 AP 起不来
         // 在 AP_STA 模式下、AP-only 下 AP 异常）都按 WIFI_CONSOLE_RETRY_INTERVAL_MS 重试。
-        if (!wifiStaConnected && millis() - lastWifiConsoleStartAttemptMs >= WIFI_CONSOLE_RETRY_INTERVAL_MS) {
+        // 重试会走 setupWifiConsole() 完整流程（含 WiFi.mode(WIFI_OFF) + 阻塞扫描），
+        // STA 正在握手/应用凭据时执行会把进行中的连接打断；connecting/apply 均有
+        // 超时兜底复位，此处跳过只会推迟重试，不会永久挂起。
+        if (!wifiStaConnected && !wifiStaConnecting && !wifiStaApplyPending &&
+            millis() - lastWifiConsoleStartAttemptMs >= WIFI_CONSOLE_RETRY_INTERVAL_MS) {
             setupWifiConsole();
         }
         return;

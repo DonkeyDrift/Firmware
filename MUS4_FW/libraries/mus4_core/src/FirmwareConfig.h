@@ -20,6 +20,12 @@
 // #define ENABLE_BOOT_STEERING_SELF_TEST
 #define ENABLE_AUTH_SERVICE  // 启用基于 eFuse 芯片 ID 的身份识别服务（CMD:READ_HW_ID 等）
 #define ENABLE_CLOUD_REPORT  // 「找小车」云端上报开关：连上 Wi-Fi 后上报局域网 IP 到 Cloudflare Pages（find-dkc），供网页查找 Donkey Car（去 token 公开查询）
+#define ENABLE_FIRMWARE_AUTO_UPDATE  // 一键固件更新：后台查 GitHub Releases 新版本、自动下载暂存（补种到对面 OTA 槽位），Web Console 顶栏一键重启安装；发布约定见 scripts/publish_release.py（Tony=prerelease/Beta，main=stable）
+
+// 固件更新的 GitHub 仓库（owner/name）。Release 约定：tag vX.Y.Z 与 BuildInfo.h
+// 的版本号一致，资产名固定 MUS4_FW.ino.bin；Tony 分支发布为 prerelease（Beta
+// 渠道），main 分支发布为 stable（GitHub latest）。
+#define MUS4_UPDATE_REPO_DEFAULT "DonkeyDrift/Firmware"
 
 // 云端上报地址默认值（公开端点、不含任何机密）：官方 find-dkc 站点。
 // 本地 WirelessSecrets.h 里的 CLOUD_REPORT_URL 可覆盖它。

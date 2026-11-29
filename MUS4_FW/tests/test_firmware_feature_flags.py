@@ -267,14 +267,36 @@ def test_websocket_supports_limited_multi_client():
 
     assert "WIFI_WEB_SOCKET_MAX_CLIENTS" in types_h
     assert "cleanupClients(WIFI_WEB_SOCKET_MAX_CLIENTS)" in telemetry_cpp
-    assert "wifiWebSocket.count() > WIFI_WEB_SOCKET_MAX_CLIENTS" in telemetry_cpp
+    assert "wifiWebSocket.count() >= WIFI_WEB_SOCKET_MAX_CLIENTS" in telemetry_cpp
+
+
+def test_websocket_connect_limit_counts_the_new_client():
+    async_ws = (PROJECT_ROOT / "libraries" / "ESP_Async_WebServer" / "src" / "AsyncWebSocket.cpp").read_text(encoding="utf-8")
+    telemetry_cpp = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebTelemetry.cpp").read_text(encoding="utf-8")
+
+    assert async_ws.index("_clients.emplace_back(request, this);") < async_ws.index(
+        "_handleEvent(&_clients.back(), WS_EVT_CONNECT"
+    )
+    handler_match = re.search(
+        r"static void handleWifiWebSocketEvent\([^)]*\)\s*\{(.*?)^\}",
+        telemetry_cpp,
+        re.DOTALL | re.MULTILINE,
+    )
+    assert handler_match is not None
+    handler = handler_match.group(1)
+    assert re.search(
+        r"if \(wifiWebSocket\.count\(\) >= WIFI_WEB_SOCKET_MAX_CLIENTS\) \{\s*"
+        r"client->close\(\);\s*return;",
+        handler,
+    )
 
 
 def test_firmware_version_is_current_and_changelog_is_ordered():
     build_info = BUILD_INFO.read_text(encoding="utf-8")
     changelog = CHANGELOG.read_text(encoding="utf-8")
 
-    assert '#define MUS4_FIRMWARE_VERSION "v1.10.17"' in build_info
+    assert '#define MUS4_FIRMWARE_VERSION "v1.10.18"' in build_info
+    assert "v1.10.17" in changelog
     assert "v1.10.16" in changelog
     assert "v1.10.15" in changelog
     assert "v1.10.14" in changelog
@@ -3332,8 +3354,9 @@ def test_sta_ip_is_encoded_into_ap_name_for_ten_seconds():
         source,
         re.DOTALL,
     ).group("body")
-    assert "g_staIpApSsidOverride = \"\"" in stop_body
-    assert "g_staIpApSsidOverride = \"\"" in restore_body
+    # 定长 char 缓冲后清空方式为置首字节 NUL（防跨任务堆 String 撕裂）
+    assert "g_staIpApSsidOverride[0] = '\\0';" in stop_body
+    assert "g_staIpApSsidOverride[0] = '\\0';" in restore_body
 
 
 def test_ap_sta_configuration_prealigns_softap_to_scan_channel_before_begin():
@@ -3594,6 +3617,19 @@ def test_wifi_softap_uses_explicit_ipv4_gateway_configuration():
     assert start_services_body.index("configureWifiSoftApNetwork()") < start_services_body.index("WiFi.softAP(")
     assert "startWifiApServices(\"AP restarted\")" in restart_body
     assert "startWifiApServices(\"AP started\"" in setup_body
+
+
+def test_wifi_console_retry_skips_active_sta_attempt():
+    """console 重试走完整 setupWifiConsole（含 WIFI_OFF + 阻塞扫描），
+    STA 握手/凭据应用进行中不得打断——connecting/apply 均有超时兜底，
+    此处跳过只会推迟重试，不会永久挂起。"""
+    source = firmware_source_text()
+    body = re.search(
+        r"void updateWifiConsole\(\)\s*\{(?P<body>.*?)\n\}",
+        source,
+        re.DOTALL,
+    ).group("body")
+    assert "!wifiStaConnected && !wifiStaConnecting && !wifiStaApplyPending" in body
 
 
 def test_sta_disconnect_restores_ap_after_grace():

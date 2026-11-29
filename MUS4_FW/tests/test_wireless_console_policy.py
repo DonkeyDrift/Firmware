@@ -15,6 +15,38 @@ class TestWirelessConsolePolicy(unittest.TestCase):
         self.assertTrue(POLICY.is_wireless_command_allowed("STATUS", authenticated=False, park_locked=False))
         self.assertTrue(POLICY.is_wireless_command_allowed("PING", authenticated=False, park_locked=False))
 
+    def test_public_command_matching_matches_firmware_case_and_suffix_rules(self):
+        # 固件 PING/STATUS/WIFI_STA_STATUS 为 equalsIgnoreCase 精确等值：
+        # 大小写不敏感，但不允许带参数后缀。
+        self.assertTrue(POLICY.is_wireless_command_allowed("ping", authenticated=False, park_locked=False))
+        self.assertTrue(POLICY.is_wireless_command_allowed("Status", authenticated=False, park_locked=False))
+        self.assertFalse(POLICY.is_wireless_command_allowed("PING:1", authenticated=False, park_locked=False))
+        self.assertFalse(POLICY.is_wireless_command_allowed("status extra", authenticated=False, park_locked=False))
+
+    def test_auth_prefix_is_case_sensitive_like_firmware(self):
+        # 固件 startsWith("AUTH:")：小写 auth: 不放行，按未认证控制命令回 NACK:UNAUTHORIZED。
+        self.assertTrue(POLICY.is_wireless_command_allowed("AUTH:mus4-debug", authenticated=False, park_locked=False))
+        self.assertFalse(POLICY.is_wireless_command_allowed("auth:mus4-debug", authenticated=False, park_locked=False))
+        self.assertFalse(POLICY.is_wireless_command_allowed("Auth:mus4-debug", authenticated=False, park_locked=False))
+        # 无冒号的裸 AUTH 不是 AUTH 命令（固件落到控制命令判定，同样不放行）。
+        self.assertFalse(POLICY.is_wireless_command_allowed("AUTH", authenticated=False, park_locked=False))
+
+    def test_servo_mid_prefix_is_case_sensitive_like_firmware(self):
+        # 固件 startsWith("SERVO_MID")：大小写敏感，但允许带参数后缀。
+        self.assertTrue(POLICY.is_wireless_command_allowed("SERVO_MID:1500", authenticated=True, park_locked=False))
+        self.assertFalse(POLICY.is_wireless_command_allowed("servo_mid:1500", authenticated=True, park_locked=False))
+
+    def test_wifi_sta_ssid_prefix_is_case_sensitive_like_firmware(self):
+        self.assertTrue(POLICY.is_wireless_command_allowed("WIFI_STA_SSID:home", authenticated=True, park_locked=False))
+        self.assertFalse(POLICY.is_wireless_command_allowed("wifi_sta_ssid:home", authenticated=True, park_locked=False))
+
+    def test_redact_is_case_sensitive_like_firmware(self):
+        # 固件 redactWirelessConsoleLine 用 startsWith：小写前缀不脱敏（按原文记录）。
+        self.assertEqual(POLICY.redact_wireless_console_line("AUTH:secret"), "AUTH:<redacted>")
+        self.assertEqual(POLICY.redact_wireless_console_line("auth:secret"), "auth:secret")
+        self.assertEqual(POLICY.redact_wireless_console_line("WIFI_STA_PASSWORD:hunter2"), "WIFI_STA_PASSWORD:<redacted>")
+        self.assertEqual(POLICY.redact_wireless_console_line("wifi_sta_password:hunter2"), "wifi_sta_password:hunter2")
+
     def test_blocks_control_command_without_authentication(self):
         self.assertFalse(POLICY.is_wireless_command_allowed("10:20", authenticated=False, park_locked=True))
 

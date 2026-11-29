@@ -197,6 +197,10 @@ def send_serial_command(serial_obj, command: ControlCommand, seq: int, ack_timeo
     line = format_serial_command(command.throttle, command.steering, seq)
     serial_obj.write((line + "\n").encode("utf-8"))
     serial_obj.flush()
+    if ack_mode == "none":
+        # 固件对 Serial1 pilot 帧按 pilotSilent=true 静默处理（高帧率防刷屏），
+        # 不会回 ACK/NACK；此时发完即成功，不再等待。
+        return True
     deadline = time.monotonic() + ack_timeout_ms / 1000.0
     while time.monotonic() < deadline:
         raw = serial_obj.readline()
@@ -311,7 +315,9 @@ def run_loop(args) -> int:
                 if serial_obj is not None:
                     for _ in range(3):
                         try:
-                            send_serial_command(serial_obj, ControlCommand(0, 0, "fail_safe"), seq, args.ack_timeout_ms, "any")
+                            # fail-safe 重发用 none：尽快把 0:0 发出去，不阻塞等 ACK
+                            # （固件 Serial1 pilot 帧静默，等也等不到）。
+                            send_serial_command(serial_obj, ControlCommand(0, 0, "fail_safe"), seq, args.ack_timeout_ms, "none")
                         except Exception:
                             pass
                 if consecutive_errors >= args.max_consecutive_errors:
@@ -342,7 +348,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-delta-throttle", type=int, default=5)
     parser.add_argument("--max-delta-steering", type=int, default=10)
     parser.add_argument("--ack-timeout-ms", type=int, default=100)
-    parser.add_argument("--ack-mode", choices=["seq", "any"], default="seq")
+    parser.add_argument("--ack-mode", choices=["seq", "any", "none"], default="none",
+                        help="ACK 等待策略：固件对 Serial1 pilot 帧静默（pilotSilent），"
+                             "默认 none 发完即走；seq/any 供会回 ACK 的台架/模拟器使用")
     parser.add_argument("--max-consecutive-errors", type=int, default=3)
     parser.add_argument("--http-timeout", type=float, default=1.0)
     parser.add_argument("--log-file")

@@ -52,8 +52,6 @@ const size_t kHeapMaxBlockFloor = 40 * 1024;
 
 // OTA 分区状态：esp_ota_get_state_partition 的取值里仅这两个视为无效
 //（与 WifiOta.cpp cleanupInvalidOtaPartition 的判定一致）。
-const int kOtaStateInvalid = 1;   // ESP_OTA_IMG_INVALID
-const int kOtaStateAborted = 3;   // ESP_OTA_IMG_ABORTED
 const uint8_t kAppImageMagic = 0xE9; // ESP image magic（esp_image_format.h 未暴露，硬编码）
 
 /// 一条 release 的下载所需信息（仅 worker 任务持有）。
@@ -473,13 +471,13 @@ const esp_partition_t* stagedTargetPartition()
     return next;
 }
 
-bool stagedSlotImageValid(const esp_partition_t* next, int* stateOut = nullptr)
+bool stagedSlotImageValid(const esp_partition_t* next, esp_ota_img_states_t* stateOut = nullptr)
 {
-    int state = 0;
+    esp_ota_img_states_t state = ESP_OTA_IMG_VALID;
     esp_err_t err = esp_ota_get_state_partition(next, &state);
     if (stateOut != nullptr) *stateOut = state;
     if (err != ESP_OK) return false;
-    if (state == kOtaStateInvalid || state == kOtaStateAborted) return false;
+    if (state == ESP_OTA_IMG_INVALID || state == ESP_OTA_IMG_ABORTED) return false;
     uint8_t magic = 0;
     if (esp_partition_read(next, 0, &magic, 1) != ESP_OK) return false;
     return magic == kAppImageMagic;
@@ -712,7 +710,7 @@ StageOutcome downloadAndStageImage(const ReleaseInfo& target)
                 } else {
                     mbedtls_sha256_context sha;
                     mbedtls_sha256_init(&sha);
-                    mbedtls_sha256_starts_ret(&sha, 0);
+                    mbedtls_sha256_starts(&sha, 0);
                     size_t written = 0;
                     uint8_t lastPct = 255;
                     unsigned long lastDataMs = millis();
@@ -729,8 +727,8 @@ StageOutcome downloadAndStageImage(const ReleaseInfo& target)
                         int avail = in->available();
                         if (avail > 0) {
                             size_t want = (size_t)avail < kChunkSize ? (size_t)avail : kChunkSize;
-                            int n = in->read(buf, want);
-                            if (n <= 0) {
+                            size_t n = in->readBytes(buf, want);
+                            if (n == 0) {
                                 errMsg = "asset read failed";
                                 break;
                             }
@@ -738,7 +736,7 @@ StageOutcome downloadAndStageImage(const ReleaseInfo& target)
                                 errMsg = String("flash write failed: ") + Update.errorString();
                                 break;
                             }
-                            mbedtls_sha256_update_ret(&sha, buf, (size_t)n);
+                            mbedtls_sha256_update(&sha, buf, (size_t)n);
                             written += (size_t)n;
                             if (total > 0) {
                                 uint8_t pct = (uint8_t)((written * 100ULL) / total);
@@ -775,7 +773,7 @@ StageOutcome downloadAndStageImage(const ReleaseInfo& target)
                         if (target.digest.length() == prefix.length() + 64 &&
                             target.digest.startsWith(prefix)) {
                             unsigned char computed[32];
-                            mbedtls_sha256_finish_ret(&sha, computed);
+                            mbedtls_sha256_finish(&sha, computed);
                             String hex = target.digest.substring(prefix.length());
                             static const char kHexDigits[] = "0123456789abcdef";
                             for (int i = 0; i < 32 && errMsg.length() == 0; i++) {
@@ -958,7 +956,7 @@ bool applyStagedFirmwareInstall()
     if (!hasStagedFirmwareUpdate()) return false;
     const esp_partition_t* next = stagedTargetPartition();
     if (next == nullptr) return false;
-    int state = 0;
+    esp_ota_img_states_t state = ESP_OTA_IMG_VALID;
     if (!stagedSlotImageValid(next, &state)) {
         mus4Logf("ota", "install refused: staged slot %s invalid (state=%d)", next->label, state);
         pendingFlagClear();
@@ -998,7 +996,7 @@ bool consumePendingBootInstall()
         pendingFlagClear();
         return false;
     }
-    int state = 0;
+    esp_ota_img_states_t state = ESP_OTA_IMG_VALID;
     if (!stagedSlotImageValid(next, &state)) {
         mus4Logf("ota", "auto-install: staged slot %s invalid (state=%d), flag cleared",
                  next->label, state);

@@ -295,7 +295,8 @@ def test_firmware_version_is_current_and_changelog_is_ordered():
     build_info = BUILD_INFO.read_text(encoding="utf-8")
     changelog = CHANGELOG.read_text(encoding="utf-8")
 
-    assert '#define MUS4_FIRMWARE_VERSION "v1.10.19"' in build_info
+    assert '#define MUS4_FIRMWARE_VERSION "v1.10.20"' in build_info
+    assert "v1.10.19" in changelog
     assert "v1.10.18" in changelog
     assert "v1.10.17" in changelog
     assert "v1.10.16" in changelog
@@ -6117,8 +6118,9 @@ def test_pilot_stream_failsafe_full_auto_timeout_cuts_throttle():
     # 超时 → 油门 0；正常流 → 仍直读 pilot_data.throttle（不误杀）
     assert "car_output.throttle = 0;" in full_auto
     assert "car_output.throttle = pilot_data.throttle;" in full_auto
-    # 转向超时回中（0 过 drift assist 与 pilot 发 0 等价），正常流直读
-    assert "apply_drift_assist(pilotAlive ? pilot_data.steering : 0)" in full_auto
+    # 转向：失效时绕过 drift assist 直接回中，并清空辅助状态；正常流才应用辅助
+    assert "pilotAlive ? apply_drift_assist(pilot_data.steering) : 0" in full_auto
+    assert "reset_drift_assist_state();" in full_auto
     # 告警只在失效/恢复状态变化沿打一次（防 60Hz 刷屏），且有恢复日志
     assert "pilotFailsafeActive" in full_auto
     assert 'mus4Logf("failsafe"' in full_auto
@@ -6155,6 +6157,24 @@ def test_drift_assist_valid_check_before_enabled_return():
     valid_idx = fn.index("mpu6050Data.valid")
     filter_idx = fn.index("gyro_z_filtered = gyro_z_filtered *")
     assert enabled_idx < valid_idx < filter_idx
+
+
+def test_drift_assist_reset_clears_compensation_without_disabling_feature():
+    src = (PROJECT_ROOT / "libraries/mus4_control/src/DriftAssist.cpp").read_text(encoding="utf-8")
+    header = (PROJECT_ROOT / "libraries/mus4_control/src/DriftAssist.h").read_text(encoding="utf-8")
+    assert "void reset_drift_assist_state();" in header
+    match = re.search(r"void reset_drift_assist_state\(\)\s*\{(.*?)^\}", src, re.DOTALL | re.MULTILINE)
+    assert match is not None
+    body = match.group(1)
+    for assignment in (
+        "drift_assist_active = false;",
+        "drift_compensation = 0.0f;",
+        "gyro_z_filtered = 0.0f;",
+        "drift_yaw_error = 0.0f;",
+        "drift_steering_correction = 0.0f;",
+    ):
+        assert assignment in body
+    assert "drift_assist_enabled = false;" not in body
 
 
 def test_control_mixer_park_branches_run_emergency_stop_fsm():
@@ -6234,8 +6254,9 @@ def test_pilot_stream_failsafe_semi_auto_timeout_centers_steering():
     # 超时判据与 FULL_AUTO 对齐：pilot_last_frame_ms + PILOT_SIGNAL_TIMEOUT_MS
     assert "millis() - pilot_last_frame_ms" in semi_auto
     assert "PILOT_SIGNAL_TIMEOUT_MS" in semi_auto
-    # 转向：超时回中（0 过 drift assist 与 pilot 发 0 等价），正常流直读
-    assert "apply_drift_assist(pilotAlive ? pilot_data.steering : 0)" in semi_auto
+    # 转向：失效时绕过 drift assist 直接回中，并清空辅助状态；正常流才应用辅助
+    assert "pilotAlive ? apply_drift_assist(pilot_data.steering) : 0" in semi_auto
+    assert "reset_drift_assist_state();" in semi_auto
     # RC 油门不变：仍由 RC 摇杆映射驱动，SEMI_AUTO 分支不做油门清零
     assert "mapJoystickAxis(rc_data.throttle," in semi_auto
     assert "car_output.throttle = 0;" not in semi_auto

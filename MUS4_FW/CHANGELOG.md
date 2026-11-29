@@ -1,5 +1,13 @@
 # CHANGELOG.md
 
+## 2026-11-29 v1.10.20
+
+- safety(control): Pilot 断流时转向直接回中并清空漂移辅助状态（Issue #215）
+  - `libraries/mus4_control/src/ControlMixer.cpp`：FULL_AUTO/SEMI_AUTO 在 `!pilotAlive` 时调用 `reset_drift_assist_state()`，转向直接置 0；只有正常流才应用 `apply_drift_assist()`。
+  - `libraries/mus4_control/src/DriftAssist.cpp/.h`：新增辅助状态复位函数，清零补偿、陀螺滤波、yaw 误差、纠正量、油门模式与上次驾驶员转向，不关闭用户辅助开关。
+  - `tests/test_firmware_feature_flags.py`：修正两处把“0 过 drift assist”误当回中的契约断言，新增复位函数边界测试；修复前 3 failed，修复后通过。
+  - 验证：Pilot 失效/漂移辅助定向 **4 passed**；固件全量 **477 passed, 1 skipped + 31 subtests**；隔离 Arduino CLI 1.6.0 + ESP32 3.3.12 核心真实编译通过，SHA-256 `445f448b62aea1ce23e67e8cbf77d76cf0ad4d1e61fdb6c08b16136178ee9693`。BuildInfo 升至 v1.10.20。
+
 ## 2026-11-29 v1.10.19
 
 - safety(calibration): 电机中点设置必须 Park 且位于油门限幅内（Issue #213）

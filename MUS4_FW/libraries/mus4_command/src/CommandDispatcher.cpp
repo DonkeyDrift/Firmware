@@ -19,6 +19,13 @@ unsigned long pilot_last_frame_ms = 0;
 extern int servo_mid_v;
 extern int motor_mid_v;
 
+static bool isFreshPilotSequence(int seq, unsigned long now)
+{
+    if (seq < 0 || lastSeq < 0) return true;
+    if (now - pilot_last_frame_ms > PILOT_SIGNAL_TIMEOUT_MS) return true;
+    return (int16_t)(seq - lastSeq) > 0;
+}
+
 extern bool processLine(const String& line, int* throttle, int* steering, int* seq);
 #ifdef ENABLE_WIFI_CONSOLE
 extern bool processLocalOtaMaintenanceCommand(const String& line, Print& out, SerialBuf& sb, OtaRuntimeState& os, WifiRuntimeState& ws);
@@ -241,6 +248,11 @@ bool dispatchCommandLine(const String& line, Print& out, SerialBuf& sb, bool pil
     int t, s, seq;
     bool ok = processLine(line, &t, &s, &seq);
     if (ok) {
+        if (!isFreshPilotSequence(seq, millis())) {
+            if (!pilotSilent) out.printf("NACK:%d\n", seq);
+            serialBufIncrementErrors(sb);
+            return false;
+        }
         pilot_data.throttle = t;
         pilot_data.steering = s;
         lastSeq = seq;
@@ -249,13 +261,13 @@ bool dispatchCommandLine(const String& line, Print& out, SerialBuf& sb, bool pil
             if (seq >= 0) out.printf("ACK:%d\n", seq);
             else out.println("ACK");
         }
-        sb.frames++;
+        serialBufIncrementFrames(sb);
     } else {
         if (!pilotSilent) {
             if (seq >= 0) out.printf("NACK:%d\n", seq);
             else out.println("NACK");
         }
-        sb.errors++;
+        serialBufIncrementErrors(sb);
     }
     return ok;
 }

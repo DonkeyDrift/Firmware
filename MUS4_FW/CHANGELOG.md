@@ -1,6 +1,34 @@
 # CHANGELOG.md
 
+## 2026-11-29 v1.10.21
+
+- safety(pilot): 重复/乱序序号不再刷新存活时间（Issue #217）
+  - `libraries/mus4_command/src/CommandDispatcher.cpp`：带序号帧在写控制值前执行 serial number 新鲜度检查；重复/乱序返回 NACK、不计成功、不盖戳。比较支持 16 位回绕，超过 Pilot 超时窗口允许新流序号重新同步，无序号帧保持兼容。
+  - `tests/test_firmware_feature_flags.py`：新增首帧、前进、重复、乱序、65535→0 回绕、超时重启、无序号以及“守卫先于控制提交”回归；修复前守卫契约失败，修复后通过。
+  - 验证：Pilot 序号/断流定向 **5 passed**；固件全量 **479 passed, 1 skipped + 31 subtests**；隔离 Arduino CLI 1.6.0 + ESP32 3.3.12 核心真实编译通过，SHA-256 `97708dcda486ed9b267ce20419755330ab8902d1aa23294aecd8c11e4d70ee35`。BuildInfo 升至 v1.10.21。
+
+## 2026-11-29 v1.10.20
+
+- safety(control): Pilot 断流时转向直接回中并清空漂移辅助状态（Issue #215）
+  - `libraries/mus4_control/src/ControlMixer.cpp`：FULL_AUTO/SEMI_AUTO 在 `!pilotAlive` 时调用 `reset_drift_assist_state()`，转向直接置 0；只有正常流才应用 `apply_drift_assist()`。
+  - `libraries/mus4_control/src/DriftAssist.cpp/.h`：新增辅助状态复位函数，清零补偿、陀螺滤波、yaw 误差、纠正量、油门模式与上次驾驶员转向，不关闭用户辅助开关。
+  - `tests/test_firmware_feature_flags.py`：修正两处把“0 过 drift assist”误当回中的契约断言，新增复位函数边界测试；修复前 3 failed，修复后通过。
+  - 验证：Pilot 失效/漂移辅助定向 **4 passed**；固件全量 **477 passed, 1 skipped + 31 subtests**；隔离 Arduino CLI 1.6.0 + ESP32 3.3.12 核心真实编译通过，SHA-256 `445f448b62aea1ce23e67e8cbf77d76cf0ad4d1e61fdb6c08b16136178ee9693`。BuildInfo 升至 v1.10.20。
+
+## 2026-11-29 v1.10.19
+
+- safety(calibration): 电机中点设置必须 Park 且位于油门限幅内（Issue #213）
+  - `libraries/mus4_control/src/JoystickCalibration.cpp`：`saveMotorMid()` 增加 Park 守卫与 `Min T < duty < Max T` 校验；非法设置不修改运行中点、不写 NVS。
+  - `libraries/mus4_command/src/WirelessConsole.cpp` + `wireless_console_policy.py`：`MOTOR_MID` 查询保持只读；`MOTOR_MID <duty>` 设置归入 Park 锁定命令，未锁定时返回 `NACK:PARK_REQUIRED`，镜像策略同步。
+  - `tests/test_wireless_console_policy.py` / `tests/test_joystick_calibration.py`：覆盖查询/设置权限差异、auth-disabled 仍受 Park 约束、新中点必须严格跨越旧限幅；修复前策略与 C++ 守卫回归失败，修复后通过。
+  - 验证：相关策略/校准 **96 passed + 31 subtests**；固件全量 **476 passed, 1 skipped + 31 subtests**；隔离 Arduino CLI 1.6.0 + ESP32 3.3.12 核心真实编译通过，SHA-256 `e05b74f412202347529fe1ac60d5ad3e93de1e36b30612781450755eacbc37b5`。BuildInfo 升至 v1.10.19。
+
 ## 2026-11-29 v1.10.18
+
+- fix(stats): 无线控制台帧/错误计数器跨任务原子自增与一致快照（Issue #211）
+  - `SerialBuf.frames/errors` 原为普通 `uint32_t`，`wifiConsoleBuf` 同时由主 loop（TCP 控制台/溢出）与 `wifi_web` 任务（Web 命令/OTA 拒绝）直接 `++`；并发读改写会丢失计数，STATUS 双字段直接读取也不是一致快照。
+  - 新增 `SerialBufferTypes.h/.cpp` 统一 `serialBufIncrementFrames/Errors` 与 `serialBufSnapshot`，用单个 `portMUX` 短临界区保护；`CommandDispatcher`、`WirelessConsole`、`WifiOta`、`WifiManager` 全部改走 helper，STATUS 与 STRESS 诊断改一致快照。仅统计路径，不改命令解析、控制输出、Park/OTA 安全语义。
+  - 新增 `tests/test_serial_buffer_counters.py` 5 项契约测试（helper 声明/定义、临界区范围、生产写入无直接自增、STATUS 快照、诊断快照）；同步 OTA 旧源码形状断言。全量 pytest **477 passed + 31 subtests**；本地无 arduino-cli，双板编译随 PR CI 验证，实车验证待补。
 
 - feat(ota): 一键固件更新——Web Console 自动查 GitHub Releases 新版本并后台下载暂存（补种到对面 OTA 槽位），顶栏下载按钮点按展开为椭圆显示下载百分比，下载完成后用户点「重启安装」一键切槽重启；直接断电/复位重启时开机自动完成暂存安装；设置页新增「固件更新」行可切换 Stable / Beta 更新来源
   - 背景（对齐 DonkeyDrift/gym-donkeycar `simulator_updater` 的分阶段更新模型）：固件此前只有手动 OTA 上传（Web Console /update 页 + ArduinoOTA），没有"发现新版本→自动下载→择机安装"的通道；同时 DonkeyDrift/Firmware 仓库尚无任何 Release，需一并建立发布约定：**tag vX.Y.Z 与 BuildInfo.h 版本一致、资产名固定 `MUS4_FW.ino.bin`、Tony 分支发布为 prerelease（Beta 渠道）、main 分支发布为 stable（GitHub latest）**，配套新增发布脚本。

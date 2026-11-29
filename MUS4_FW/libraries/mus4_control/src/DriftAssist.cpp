@@ -42,6 +42,17 @@ void load_drift_config(const DriftConfig& config)
     drift_config = config;
 }
 
+void reset_drift_assist_state()
+{
+    drift_assist_active = false;
+    drift_compensation = 0.0f;
+    gyro_z_filtered = 0.0f;
+    drift_yaw_error = 0.0f;
+    drift_steering_correction = 0.0f;
+    drift_throttle_mode = 0;
+    last_driver_steering_norm = 0.0f;
+}
+
 void update_drift_assist_control(bool driftValid, bool driftScaleValid)
 {
     if (driftScaleValid) {

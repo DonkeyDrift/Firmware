@@ -124,7 +124,10 @@ void updateControlOutput()
             setLEDColor(CRGB::Blue); // set LED to Red
             car_output.throttle = pilot_data.throttle;
         }
-        car_output.steering = apply_drift_assist(pilotAlive ? pilot_data.steering : 0);
+        if (!pilotAlive) {
+            reset_drift_assist_state();
+        }
+        car_output.steering = pilotAlive ? apply_drift_assist(pilot_data.steering) : 0;
 
         // 告警只在失效/恢复的状态变化沿打一次，避免 60Hz 刷屏
         if (!pilotAlive && !pilotFailsafeActive)
@@ -166,7 +169,10 @@ void updateControlOutput()
                                                     RC_THROTTLE_MID,
                                                     RC_THROTTLE_MAX);
         }
-        car_output.steering = apply_drift_assist(pilotAlive ? pilot_data.steering : 0);
+        if (!pilotAlive) {
+            reset_drift_assist_state();
+        }
+        car_output.steering = pilotAlive ? apply_drift_assist(pilot_data.steering) : 0;
     }
     else
     {

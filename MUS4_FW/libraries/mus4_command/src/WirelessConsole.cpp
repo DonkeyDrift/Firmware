@@ -212,7 +212,7 @@ void processWirelessConsoleLine(const String& line, Print& out, WirelessCommandO
         } else {
             out.println("NACK:UNAUTHORIZED");
         }
-        wifiConsoleBuf.errors++;
+        serialBufIncrementErrors(wifiConsoleBuf);
         return;
     }
     if (isWirelessOtaOpenCommand(line)) {

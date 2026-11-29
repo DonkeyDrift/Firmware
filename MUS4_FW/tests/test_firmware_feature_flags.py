@@ -295,7 +295,8 @@ def test_firmware_version_is_current_and_changelog_is_ordered():
     build_info = BUILD_INFO.read_text(encoding="utf-8")
     changelog = CHANGELOG.read_text(encoding="utf-8")
 
-    assert '#define MUS4_FIRMWARE_VERSION "v1.10.20"' in build_info
+    assert '#define MUS4_FIRMWARE_VERSION "v1.10.21"' in build_info
+    assert "v1.10.20" in changelog
     assert "v1.10.19" in changelog
     assert "v1.10.18" in changelog
     assert "v1.10.17" in changelog
@@ -6065,6 +6066,35 @@ def test_board_profile_selects_communication_layout():
     for doc_text in (readme, readme_zh, topology):
         assert "MUS4_BOARD_B" in doc_text
         assert "BoardProfile" in doc_text
+
+
+def _pilot_sequence_fresh(seq, last_seq, now_ms, last_frame_ms):
+    if seq < 0 or last_seq < 0:
+        return True
+    if now_ms - last_frame_ms > 500:
+        return True
+    return 0 < ((seq - last_seq) & 0xFFFF) < 0x8000
+
+
+def test_pilot_sequence_rejects_replay_and_old_frames():
+    assert _pilot_sequence_fresh(100, -1, 100, 0)
+    assert _pilot_sequence_fresh(101, 100, 200, 100)
+    assert not _pilot_sequence_fresh(100, 100, 200, 100)
+    assert not _pilot_sequence_fresh(99, 100, 200, 100)
+    assert _pilot_sequence_fresh(0, 65535, 200, 100)
+    assert _pilot_sequence_fresh(0, 100, 700, 100)
+    assert _pilot_sequence_fresh(-1, 100, 200, 100)
+
+
+def test_pilot_sequence_guard_precedes_control_commit():
+    source = (PROJECT_ROOT / "libraries/mus4_command/src/CommandDispatcher.cpp").read_text(encoding="utf-8")
+    assert "static bool isFreshPilotSequence(int seq, unsigned long now)" in source
+    assert "(int16_t)(seq - lastSeq) > 0" in source
+    ok_branch = re.search(r"if \(ok\) \{(?P<body>.*?)\n    \}", source, re.DOTALL).group("body")
+    guard = ok_branch.index("isFreshPilotSequence(seq, millis())")
+    throttle = ok_branch.index("pilot_data.throttle = t;")
+    timestamp = ok_branch.index("pilot_last_frame_ms = millis();")
+    assert guard < throttle < timestamp
 
 
 def test_pilot_stream_failsafe_stamps_last_frame_ms():

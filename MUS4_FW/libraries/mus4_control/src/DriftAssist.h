@@ -12,6 +12,7 @@ extern float drift_steering_correction;
 extern int8_t drift_throttle_mode;
 
 void update_drift_assist_control(bool driftValid, bool driftScaleValid);
+void reset_drift_assist_state();
 void load_drift_config(const DriftConfig& config);
 int apply_drift_assist(int driver_steering);
 int apply_drift_throttle(int driver_throttle);

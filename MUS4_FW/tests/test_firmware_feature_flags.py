@@ -267,7 +267,28 @@ def test_websocket_supports_limited_multi_client():
 
     assert "WIFI_WEB_SOCKET_MAX_CLIENTS" in types_h
     assert "cleanupClients(WIFI_WEB_SOCKET_MAX_CLIENTS)" in telemetry_cpp
-    assert "wifiWebSocket.count() > WIFI_WEB_SOCKET_MAX_CLIENTS" in telemetry_cpp
+    assert "wifiWebSocket.count() >= WIFI_WEB_SOCKET_MAX_CLIENTS" in telemetry_cpp
+
+
+def test_websocket_connect_limit_counts_the_new_client():
+    async_ws = (PROJECT_ROOT / "libraries" / "ESP_Async_WebServer" / "src" / "AsyncWebSocket.cpp").read_text(encoding="utf-8")
+    telemetry_cpp = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebTelemetry.cpp").read_text(encoding="utf-8")
+
+    assert async_ws.index("_clients.emplace_back(request, this);") < async_ws.index(
+        "_handleEvent(&_clients.back(), WS_EVT_CONNECT"
+    )
+    handler_match = re.search(
+        r"static void handleWifiWebSocketEvent\([^)]*\)\s*\{(.*?)^\}",
+        telemetry_cpp,
+        re.DOTALL | re.MULTILINE,
+    )
+    assert handler_match is not None
+    handler = handler_match.group(1)
+    assert re.search(
+        r"if \(wifiWebSocket\.count\(\) >= WIFI_WEB_SOCKET_MAX_CLIENTS\) \{\s*"
+        r"client->close\(\);\s*return;",
+        handler,
+    )
 
 
 def test_firmware_version_is_current_and_changelog_is_ordered():

@@ -1,5 +1,12 @@
 # CHANGELOG.md
 
+## 2026-11-29 v1.10.21
+
+- safety(pilot): 重复/乱序序号不再刷新存活时间（Issue #217）
+  - `libraries/mus4_command/src/CommandDispatcher.cpp`：带序号帧在写控制值前执行 serial number 新鲜度检查；重复/乱序返回 NACK、不计成功、不盖戳。比较支持 16 位回绕，超过 Pilot 超时窗口允许新流序号重新同步，无序号帧保持兼容。
+  - `tests/test_firmware_feature_flags.py`：新增首帧、前进、重复、乱序、65535→0 回绕、超时重启、无序号以及“守卫先于控制提交”回归；修复前守卫契约失败，修复后通过。
+  - 验证：Pilot 序号/断流定向 **5 passed**；固件全量 **479 passed, 1 skipped + 31 subtests**；隔离 Arduino CLI 1.6.0 + ESP32 3.3.12 核心真实编译通过，SHA-256 `97708dcda486ed9b267ce20419755330ab8902d1aa23294aecd8c11e4d70ee35`。BuildInfo 升至 v1.10.21。
+
 ## 2026-11-29 v1.10.20
 
 - safety(control): Pilot 断流时转向直接回中并清空漂移辅助状态（Issue #215）

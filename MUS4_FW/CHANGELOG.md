@@ -1,5 +1,13 @@
 # CHANGELOG.md
 
+## 2026-11-29 v1.10.19
+
+- safety(calibration): 电机中点设置必须 Park 且位于油门限幅内（Issue #213）
+  - `libraries/mus4_control/src/JoystickCalibration.cpp`：`saveMotorMid()` 增加 Park 守卫与 `Min T < duty < Max T` 校验；非法设置不修改运行中点、不写 NVS。
+  - `libraries/mus4_command/src/WirelessConsole.cpp` + `wireless_console_policy.py`：`MOTOR_MID` 查询保持只读；`MOTOR_MID <duty>` 设置归入 Park 锁定命令，未锁定时返回 `NACK:PARK_REQUIRED`，镜像策略同步。
+  - `tests/test_wireless_console_policy.py` / `tests/test_joystick_calibration.py`：覆盖查询/设置权限差异、auth-disabled 仍受 Park 约束、新中点必须严格跨越旧限幅；修复前策略与 C++ 守卫回归失败，修复后通过。
+  - 验证：相关策略/校准 **96 passed + 31 subtests**；固件全量 **476 passed, 1 skipped + 31 subtests**；隔离 Arduino CLI 1.6.0 + ESP32 3.3.12 核心真实编译通过，SHA-256 `e05b74f412202347529fe1ac60d5ad3e93de1e36b30612781450755eacbc37b5`。BuildInfo 升至 v1.10.19。
+
 ## 2026-11-29 v1.10.18
 
 - feat(ota): 一键固件更新——Web Console 自动查 GitHub Releases 新版本并后台下载暂存（补种到对面 OTA 槽位），顶栏下载按钮点按展开为椭圆显示下载百分比，下载完成后用户点「重启安装」一键切槽重启；直接断电/复位重启时开机自动完成暂存安装；设置页新增「固件更新」行可切换 Stable / Beta 更新来源

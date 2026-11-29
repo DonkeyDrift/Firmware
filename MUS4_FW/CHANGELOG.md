@@ -1,5 +1,12 @@
 # CHANGELOG.md
 
+## 2026-11-29 v1.10.22
+
+- safety(park): 倒车锁定 Park 也执行完整紧急制动 FSM（Issue #218）
+  - `libraries/mus4_safety/src/SafetyState.cpp`：EST_IDLE 的进入条件由 `throttle > 0` 改为 `throttle != 0`，负油门不再直接跳到 EST_DONE，统一执行 15 → -100 → 0。
+  - `tests/test_firmware_feature_flags.py`：急停契约断言改为任何非零油门均进入 FSM；修复前倒车条件回归失败，修复后通过。
+  - 验证：Park/急停定向 **1 passed**。BuildInfo 升至 v1.10.22。
+
 ## 2026-11-29 v1.10.20
 
 - safety(control): Pilot 断流时转向直接回中并清空漂移辅助状态（Issue #215）

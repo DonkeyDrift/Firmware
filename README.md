@@ -18,7 +18,7 @@ DonkeyDrift 项目的固件仓库，与上位机软件仓库 [DonkeyDrift](https
 - **Park / 紧急制动**：安全状态机，可覆盖油门输出并驱动 LED 指示。
 - **Drift Assist**：基于 IMU 横摆角速度的转向补偿。
 - **Wi-Fi / TCP / Web Console（Drifter Console）**：无线命令台、状态页、日志、图表与 WebSocket 遥测。
-- **OTA 更新**：ArduinoOTA 与 Web Console HTTP `/update` 两条通道。
+- **OTA 更新**：ArduinoOTA 与 Web Console HTTP `/update` 两条通道；一键更新（v1.10.18 起）：后台自动查 GitHub Releases 新版本并下载暂存，顶栏下载按钮显示进度、点按重启安装（设置里可选 Stable / Beta 来源）。发布约定：tag 与 `BuildInfo.h` 版本一致、资产名 `MUS4_FW.ino.bin`，Tony 分支发布为 prerelease（Beta）、main 为 stable（latest），用 `python tools/publish_release.py` 发布。
 - **I2C 传感器**：INA219 电流/电压、MPU6050 IMU 采样。
 - **BLE 手柄输出**：仅在编译期未启用 Wi-Fi Console 时可用。
 

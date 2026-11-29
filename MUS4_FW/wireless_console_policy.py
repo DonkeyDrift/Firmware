@@ -1,7 +1,15 @@
-PUBLIC_COMMANDS = {"PING", "STATUS", "AUTH", "WIFI_STA_STATUS"}
+# 与固件 isWirelessCommandAllowed（WirelessConsole.cpp）逐条对齐的匹配语义：
+# - PUBLIC/OTA/校准/显示日志/WIFI_STA_APPLY|CLEAR/TEST 系：固件 equalsIgnoreCase，
+#   即 strip 后忽略大小写的精确等值（不允许带参数后缀）；
+# - AUTH: / SERVO_MID 系 / WIFI_STA_SSID: / WIFI_STA_PASSWORD: / MODE：固件
+#   startsWith，大小写敏感前缀。
+PUBLIC_COMMANDS = {"PING", "STATUS", "WIFI_STA_STATUS"}
+AUTH_PREFIX = "AUTH:"
 PARK_LOCKED_COMMANDS = {"TEST", "TEST_TUI", "BENCH", "STRESS", "REGRESS", "FILTER_TEST", "STEER_CAL", "CAL_SAVE", "CAL_RETRY", "CAL_ABORT", "CAL_RESET", "CAL_STATUS", "JOYSTICK_CAL", "JOYSTICK_SAVE", "JOYSTICK_RETRY", "JOYSTICK_ABORT", "JOYSTICK_RESET"}
-GENERAL_AUTHENTICATED_COMMANDS = {"ANSI", "NOANSI", "FILTER_DEBUG", "LOG_WEB", "LOG_SERIAL", "SERVO_MID", "MOTOR_MID", "THROTTLE_MIN", "THROTTLE_MAX", "JOYSTICK_STATUS"}
-WIFI_STA_CONFIG_COMMANDS = {"WIFI_STA_SSID", "WIFI_STA_PASSWORD", "WIFI_STA_APPLY", "WIFI_STA_CLEAR"}
+GENERAL_AUTHENTICATED_COMMANDS = {"ANSI", "NOANSI", "FILTER_DEBUG", "LOG_WEB", "LOG_SERIAL", "JOYSTICK_STATUS"}
+GENERAL_AUTHENTICATED_PREFIXES = ("SERVO_MID", "MOTOR_MID", "THROTTLE_MIN", "THROTTLE_MAX")
+WIFI_STA_CONFIG_COMMANDS = {"WIFI_STA_APPLY", "WIFI_STA_CLEAR"}
+WIFI_STA_CONFIG_PREFIXES = ("WIFI_STA_SSID:", "WIFI_STA_PASSWORD:")
 CALIBRATION_COMMANDS = {"STEER_CAL", "CAL_SAVE", "CAL_RETRY", "CAL_ABORT", "CAL_RESET", "CAL_STATUS", "JOYSTICK_CAL", "JOYSTICK_SAVE", "JOYSTICK_RETRY", "JOYSTICK_ABORT", "JOYSTICK_RESET"}
 OTA_OPEN_COMMANDS = {"ENABLE_OTA"}
 OTA_STATUS_COMMANDS = {"OTA_STATUS"}
@@ -34,7 +42,8 @@ def is_wireless_mode_command(line):
 
 
 def is_wireless_command_allowed(line, authenticated, park_locked, *, dev_mode=False, origin="tcp", auth_disabled=False):
-    command = normalize_wireless_command(line)
+    stripped = line.strip()
+    upper = stripped.upper()
     # DEV ON 仅对 Web 来源放权"OTA + Web 配置 + 显示/日志切换 + WIFI_STA_*"。
     # 控制命令与 Park 锁定诊断命令始终要求 authenticated；见
     # docs/Plan/DEV模式影响面与运行逻辑映射.md §3。
@@ -42,35 +51,46 @@ def is_wireless_command_allowed(line, authenticated, park_locked, *, dev_mode=Fa
     # 控制台密码为空时（auth_disabled）视为已认证，镜像固件
     # isWirelessConsoleAuthDisabled()（WifiConsoleTypes.h）。
     authed = authenticated or auth_disabled
-    if command in PUBLIC_COMMANDS:
+    # 固件 equalsIgnoreCase：精确等值（"ping:1" 这类带后缀的形式不放行）。
+    if upper in PUBLIC_COMMANDS:
         return True
-    if command in OTA_OPEN_COMMANDS:
+    # 固件 startsWith("AUTH:")：大小写敏感，小写 "auth:pw" 不放行（固件按
+    # 未认证控制命令回 NACK:UNAUTHORIZED）。
+    if stripped.startswith(AUTH_PREFIX):
+        return True
+    if upper in OTA_OPEN_COMMANDS:
         return (web_dev_mode or authed) and park_locked
-    if command in OTA_STATUS_COMMANDS or command in OTA_CLOSE_COMMANDS:
+    if upper in OTA_STATUS_COMMANDS or upper in OTA_CLOSE_COMMANDS:
         return web_dev_mode or authed
     # DEV ON 显式白名单：显示/日志切换、Wi-Fi STA 配置类命令。
-    if command in GENERAL_AUTHENTICATED_COMMANDS or command in WIFI_STA_CONFIG_COMMANDS:
+    # SERVO_MID/MOTOR_MID/THROTTLE_MIN/THROTTLE_MAX 与 WIFI_STA_SSID:/
+    # WIFI_STA_PASSWORD: 为大小写敏感前缀，其余为 equalsIgnoreCase 精确等值。
+    if (upper in GENERAL_AUTHENTICATED_COMMANDS
+            or stripped.startswith(GENERAL_AUTHENTICATED_PREFIXES)
+            or upper in WIFI_STA_CONFIG_COMMANDS
+            or stripped.startswith(WIFI_STA_CONFIG_PREFIXES)):
         return authed or web_dev_mode
     # DEV ON 允许校准命令免认证（但仍需 Park 锁定）。
-    if web_dev_mode and command in CALIBRATION_COMMANDS:
+    if web_dev_mode and upper in CALIBRATION_COMMANDS:
         return park_locked
     # 其余命令（控制 / 诊断）不读 webDevMode，严格要求认证。
     if not authed:
         return False
     # 模式命令需认证，Park 锁定下也允许（油门仍钳 0）；前缀大小写敏感。
-    if is_wireless_mode_command(line):
+    if is_wireless_mode_command(stripped):
         return True
-    if command in PARK_LOCKED_COMMANDS:
+    if upper in PARK_LOCKED_COMMANDS:
         return park_locked
     return is_control_command(line)
 
 
 def redact_wireless_console_line(line):
     stripped = line.strip()
-    command = normalize_wireless_command(stripped)
-    if command == "AUTH":
+    # 与固件 redactWirelessConsoleLine 一致：前缀大小写敏感，
+    # 小写 "auth:…" 不脱敏（与固件同样按原文记录）。
+    if stripped.startswith("AUTH:"):
         return "AUTH:<redacted>"
-    if command == "WIFI_STA_PASSWORD":
+    if stripped.startswith("WIFI_STA_PASSWORD:"):
         return "WIFI_STA_PASSWORD:<redacted>"
     # WIFI|<ssid>|<password>（Serial2 上位机配网协议）：保留 ssid，脱敏密码段。
     # 与固件 startsWith("WIFI|") 一致，大小写敏感，不经过 normalize 大写化。

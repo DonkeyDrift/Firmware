@@ -250,7 +250,7 @@ bool dispatchCommandLine(const String& line, Print& out, SerialBuf& sb, bool pil
     if (ok) {
         if (!isFreshPilotSequence(seq, millis())) {
             if (!pilotSilent) out.printf("NACK:%d\n", seq);
-            sb.errors++;
+            serialBufIncrementErrors(sb);
             return false;
         }
         pilot_data.throttle = t;

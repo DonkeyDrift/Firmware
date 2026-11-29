@@ -76,10 +76,15 @@ class TestWirelessConsolePolicy(unittest.TestCase):
         self.assertTrue(POLICY.is_wireless_command_allowed("SERVO_MID", authenticated=True, park_locked=False))
         self.assertTrue(POLICY.is_wireless_command_allowed("SERVO_MID", authenticated=True, park_locked=True))
 
-    def test_motor_mid_requires_authentication_not_park(self):
+    def test_motor_mid_query_requires_authentication_not_park(self):
         self.assertFalse(POLICY.is_wireless_command_allowed("MOTOR_MID", authenticated=False, park_locked=False))
         self.assertTrue(POLICY.is_wireless_command_allowed("MOTOR_MID", authenticated=True, park_locked=False))
         self.assertTrue(POLICY.is_wireless_command_allowed("MOTOR_MID", authenticated=True, park_locked=True))
+
+    def test_motor_mid_set_requires_authentication_and_park(self):
+        self.assertFalse(POLICY.is_wireless_command_allowed("MOTOR_MID 9000", authenticated=False, park_locked=True))
+        self.assertFalse(POLICY.is_wireless_command_allowed("MOTOR_MID 9000", authenticated=True, park_locked=False))
+        self.assertTrue(POLICY.is_wireless_command_allowed("MOTOR_MID 9000", authenticated=True, park_locked=True))
 
     def test_joystick_cal_rejects_unauthenticated(self):
         self.assertFalse(POLICY.is_wireless_command_allowed("JOYSTICK_CAL", authenticated=False, park_locked=True))
@@ -593,7 +598,7 @@ class TestWirelessConsoleAuthDisabled(unittest.TestCase):
             "10:20", authenticated=False, park_locked=False, auth_disabled=True))
 
     def test_auth_disabled_allows_general_and_wifi_sta_config_commands(self):
-        for cmd in ["JOYSTICK_STATUS", "SERVO_MID:1500", "MOTOR_MID:1500", "LOG_WEB", "WIFI_STA_SSID:HomeWiFi", "WIFI_STA_APPLY"]:
+        for cmd in ["JOYSTICK_STATUS", "SERVO_MID:1500", "MOTOR_MID", "LOG_WEB", "WIFI_STA_SSID:HomeWiFi", "WIFI_STA_APPLY"]:
             with self.subTest(cmd=cmd):
                 self.assertTrue(POLICY.is_wireless_command_allowed(
                     cmd, authenticated=False, park_locked=False, auth_disabled=True))
@@ -609,6 +614,12 @@ class TestWirelessConsoleAuthDisabled(unittest.TestCase):
             "JOYSTICK_CAL", authenticated=False, park_locked=False, auth_disabled=True))
         self.assertTrue(POLICY.is_wireless_command_allowed(
             "JOYSTICK_CAL", authenticated=False, park_locked=True, auth_disabled=True))
+
+    def test_auth_disabled_still_requires_park_locked_for_motor_mid_set(self):
+        self.assertFalse(POLICY.is_wireless_command_allowed(
+            "MOTOR_MID 9000", authenticated=False, park_locked=False, auth_disabled=True))
+        self.assertTrue(POLICY.is_wireless_command_allowed(
+            "MOTOR_MID 9000", authenticated=False, park_locked=True, auth_disabled=True))
 
     def test_auth_disabled_allows_ota_commands_with_park_rules_intact(self):
         self.assertFalse(POLICY.is_wireless_command_allowed(

@@ -510,8 +510,18 @@ void loadMotorOutputConfig()
 
 bool saveMotorMid(int16_t duty)
 {
+    if (car_output.park != PARK_LOCKED) {
+        mus4LogLine("cal", "motor_mid save rejected: park required");
+        return false;
+    }
     if (duty < 4915 || duty > 9830) {
         mus4Logf("cal", "motor_mid save rejected: %d out of range [4915, 9830]", duty);
+        return false;
+    }
+    if (joystick_cal.throttle_min_duty >= duty ||
+        joystick_cal.throttle_max_duty <= duty) {
+        mus4Logf("cal", "motor_mid save rejected: %d not inside throttle limits [%d, %d]",
+                 duty, joystick_cal.throttle_min_duty, joystick_cal.throttle_max_duty);
         return false;
     }
 

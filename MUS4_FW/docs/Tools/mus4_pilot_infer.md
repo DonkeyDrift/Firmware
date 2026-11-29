@@ -73,11 +73,10 @@ python tools/mus4_pilot_infer.py \
 throttle:steering:seq\n
 ```
 
-期望 ESP32 返回：
-
-```text
-ACK:seq
-```
+固件对 Serial1 pilot 帧按 `pilotSilent=true` 静默处理（高帧率防刷屏，见
+`SerialLineReader.cpp`），不会返回 ACK。因此 `--ack-mode` 默认 `none`：
+发送即视为成功，不等待应答。`seq`/`any` 仅供会回 `ACK:seq`/`ACK` 的
+台架或模拟器链路使用；此时 ACK 超时会按连续失败计入 fail-safe。
 
 ## 安全门控
 
@@ -85,7 +84,8 @@ ACK:seq
 - `mode == 0`：强制输出 `0:0`。
 - `mode == 1`：油门强制 `0`，只允许转向。
 - `mode == 2`：允许油门和转向，但受限幅和速率限制。
-- NaN/Inf、HTTP 失败、串口失败、ACK 超时都会进入 fail-safe。
+- NaN/Inf、HTTP 失败、串口失败、ACK 超时都会进入 fail-safe
+  （fail-safe 重发固定不等待 ACK，尽快把 `0:0` 发出）。
 
 ## 远端部署目录
 

@@ -129,6 +129,43 @@ class TestMus4PilotInfer(unittest.TestCase):
         self.assertFalse(PILOT.parse_ack("ACK:8", seq=7, ack_mode="seq"))
         self.assertFalse(PILOT.parse_ack("NACK:7", seq=7, ack_mode="seq"))
 
+    def test_send_serial_command_none_mode_is_fire_and_forget(self):
+        # 固件对 Serial1 pilot 帧静默（pilotSilent=true），none 模式必须
+        # 发完即成功，不读串口、不受 ack_timeout 影响。
+        class FakeSerial:
+            def __init__(self):
+                self.writes = []
+                self.reads = 0
+
+            def write(self, data):
+                self.writes.append(data)
+                return len(data)
+
+            def flush(self):
+                pass
+
+            def readline(self):
+                self.reads += 1
+                return b""
+
+        serial = FakeSerial()
+        command = PILOT.ControlCommand(3, -5, "full_auto")
+        self.assertTrue(PILOT.send_serial_command(serial, command, seq=9, ack_timeout_ms=0, ack_mode="none"))
+        self.assertEqual(serial.writes, [b"3:-5:9\n"])
+        self.assertEqual(serial.reads, 0)
+
+    def test_default_ack_mode_is_none_for_silent_firmware(self):
+        # 回归钉子：默认 ack-mode 必须是 none——固件不回 ACK，旧的 seq 默认
+        # 会让 live/zero-output 模式在 ~3 帧后必然进入 fail-safe。
+        parser = PILOT.build_arg_parser()
+        self.assertEqual(parser.get_default("ack_mode"), "none")
+
+    def test_fail_safe_resend_uses_non_acking_mode(self):
+        # fail-safe 重发路径固定用 none（尽快发出 0:0，不阻塞等 ACK）。
+        import inspect
+        source = inspect.getsource(PILOT.run_loop)
+        self.assertIn('ControlCommand(0, 0, "fail_safe"), seq, args.ack_timeout_ms, "none"', source)
+
     def test_zero_output_forces_zero_command(self):
         command = PILOT.command_for_mode("zero-output", PILOT.ControlCommand(5, -4, "live"), seq=3)
 

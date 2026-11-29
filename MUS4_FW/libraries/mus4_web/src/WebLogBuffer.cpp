@@ -34,39 +34,56 @@ static uint8_t s_serial1LogHead = 0;
 static uint8_t s_serial1LogCount = 0;
 static WebLogSocketSink s_webLogSocketSink = nullptr;
 
+// appendWebLog 会从 main loop（Serial1 遥测/SerialLineReader/Mus4Log）与
+// wifi_web 任务（Web 控制台/OTA 处理）并发调用；seq 与环形指针的更新必须
+// 互斥，否则两个任务互踩 head/count、seq 重复，/api/log 增量协议会丢行/重行
+// （与 v1.10.17 修复的 wifiWebDataMux 跨任务同类问题）。条目的格式化与
+// socket sink 回调放在临界区外，临界区只覆盖索引与槽位写入。
+static portMUX_TYPE s_webLogMux = portMUX_INITIALIZER_UNLOCKED;
+
 static void appendGeneralWebLog(const char* source, const String& line)
 {
     const char* src = canonicalWebLogSource(source);
-    WebLogEntry& entry = s_webLogEntries[s_webLogHead];
-    entry.seq = ++s_webLogSeq;
+    WebLogEntry entry;
     entry.t = millis();
     snprintf(entry.source, sizeof(entry.source), "%s", src);
     snprintf(entry.line, sizeof(entry.line), "%s", line.c_str());
+    portENTER_CRITICAL(&s_webLogMux);
+    entry.seq = ++s_webLogSeq;
+    s_webLogEntries[s_webLogHead] = entry;
+    const uint32_t seq = entry.seq;
+    const unsigned long t = entry.t;
     s_webLogHead = (s_webLogHead + 1) % WIFI_WEB_LOG_CAPACITY;
     if (s_webLogCount < WIFI_WEB_LOG_CAPACITY) {
         s_webLogCount++;
     } else {
         s_webLogDropped++;
     }
+    portEXIT_CRITICAL(&s_webLogMux);
     if (s_webLogSocketSink) {
-        s_webLogSocketSink(entry.seq, entry.t, src, entry.line);
+        s_webLogSocketSink(seq, t, src, entry.line);
     }
 }
 
 static void appendSerial1WebLog(const String& line)
 {
-    Serial1WebLogEntry& entry = s_serial1LogEntries[s_serial1LogHead];
-    entry.seq = ++s_webLogSeq;
+    Serial1WebLogEntry entry;
     entry.t = millis();
     snprintf(entry.line, sizeof(entry.line), "%s", line.c_str());
+    portENTER_CRITICAL(&s_webLogMux);
+    entry.seq = ++s_webLogSeq;
+    s_serial1LogEntries[s_serial1LogHead] = entry;
+    const uint32_t seq = entry.seq;
+    const unsigned long t = entry.t;
     s_serial1LogHead = (s_serial1LogHead + 1) % SERIAL1_WEB_LOG_CAPACITY;
     if (s_serial1LogCount < SERIAL1_WEB_LOG_CAPACITY) {
         s_serial1LogCount++;
     } else {
         s_webLogDropped++;
     }
+    portEXIT_CRITICAL(&s_webLogMux);
     if (s_webLogSocketSink) {
-        s_webLogSocketSink(entry.seq, entry.t, "serial1", entry.line);
+        s_webLogSocketSink(seq, t, "serial1", entry.line);
     }
 }
 
@@ -149,8 +166,24 @@ static void appendSerial1EntryJson(String& response, Serial1WebLogEntry& entry, 
 
 void writeWebLogsJson(String& response, uint32_t since)
 {
+    // 先在临界区内取一致的索引快照，再在锁外遍历条目；条目内容在极端
+    // 环绕竞争下仍可能读到半新半旧的一行（有 seq 去重兜底），但索引本身
+    // 不再互踩。
+    uint16_t genHead;
+    uint16_t genCount;
+    uint8_t s1Head;
+    uint8_t s1Count;
+    uint32_t dropped;
+    portENTER_CRITICAL(&s_webLogMux);
+    genHead = s_webLogHead;
+    genCount = s_webLogCount;
+    s1Head = s_serial1LogHead;
+    s1Count = s_serial1LogCount;
+    dropped = s_webLogDropped;
+    portEXIT_CRITICAL(&s_webLogMux);
+
     response += "{\"dropped\":";
-    response += s_webLogDropped;
+    response += dropped;
     response += ',';
     response += '"';
     response += "entries";
@@ -162,26 +195,26 @@ void writeWebLogsJson(String& response, uint32_t since)
     uint8_t s1Pos = 0;
     bool first = true;
 
-    while (genPos < s_webLogCount || s1Pos < s_serial1LogCount) {
+    while (genPos < genCount || s1Pos < s1Count) {
         bool useGeneral;
-        if (genPos >= s_webLogCount) {
+        if (genPos >= genCount) {
             useGeneral = false;
-        } else if (s1Pos >= s_serial1LogCount) {
+        } else if (s1Pos >= s1Count) {
             useGeneral = true;
         } else {
-            uint16_t genIdx = (s_webLogHead + WIFI_WEB_LOG_CAPACITY - s_webLogCount + genPos) % WIFI_WEB_LOG_CAPACITY;
-            uint8_t s1Idx = (s_serial1LogHead + SERIAL1_WEB_LOG_CAPACITY - s_serial1LogCount + s1Pos) % SERIAL1_WEB_LOG_CAPACITY;
+            uint16_t genIdx = (genHead + WIFI_WEB_LOG_CAPACITY - genCount + genPos) % WIFI_WEB_LOG_CAPACITY;
+            uint8_t s1Idx = (s1Head + SERIAL1_WEB_LOG_CAPACITY - s1Count + s1Pos) % SERIAL1_WEB_LOG_CAPACITY;
             useGeneral = s_webLogEntries[genIdx].seq <= s_serial1LogEntries[s1Idx].seq;
         }
 
         if (useGeneral) {
-            uint16_t genIdx = (s_webLogHead + WIFI_WEB_LOG_CAPACITY - s_webLogCount + genPos) % WIFI_WEB_LOG_CAPACITY;
+            uint16_t genIdx = (genHead + WIFI_WEB_LOG_CAPACITY - genCount + genPos) % WIFI_WEB_LOG_CAPACITY;
             WebLogEntry& entry = s_webLogEntries[genIdx];
             genPos++;
             if (entry.seq <= since) continue;
             appendGeneralEntryJson(response, entry, first);
         } else {
-            uint8_t s1Idx = (s_serial1LogHead + SERIAL1_WEB_LOG_CAPACITY - s_serial1LogCount + s1Pos) % SERIAL1_WEB_LOG_CAPACITY;
+            uint8_t s1Idx = (s1Head + SERIAL1_WEB_LOG_CAPACITY - s1Count + s1Pos) % SERIAL1_WEB_LOG_CAPACITY;
             Serial1WebLogEntry& entry = s_serial1LogEntries[s1Idx];
             s1Pos++;
             if (entry.seq <= since) continue;

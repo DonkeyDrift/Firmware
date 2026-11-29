@@ -189,7 +189,9 @@ static bool handleClearUid(Print& out)
 bool processAuthCommand(const String& line, Print& out)
 {
     // 检查正在等待 ARG 的命令是否超时
-    if (g_auth_state == AUTH_WAIT_ARG && millis() > g_auth_deadline_ms) {
+    // 用减法比较避免 millis() 49.7 天回绕后 deadline 判定失效
+    // （与 WifiOta/WifiManager 各 deadline 的 (long)(millis()-deadline)>=0 写法一致）。
+    if (g_auth_state == AUTH_WAIT_ARG && (long)(millis() - g_auth_deadline_ms) >= 0) {
         out.println("ERR:05:timeout waiting for argument");
         resetAuthState();
     }

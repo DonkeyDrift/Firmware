@@ -85,6 +85,10 @@ def load_throttle_output_limits(stored_min, stored_max, motor_mid_v):
     return min_duty, max_duty
 
 
+def can_set_motor_mid(duty, park_locked, min_duty, max_duty):
+    return park_locked and 4915 <= duty <= 9830 and min_duty < duty < max_duty
+
+
 def setup_load_order():
     """按 MUS4_FW.ino 中调用语句出现的先后顺序提取输出配置/摇杆校准加载顺序。"""
     source = SKETCH_INO.read_text(encoding="utf-8")
@@ -258,6 +262,25 @@ class TestThrottleOutputClamping(unittest.TestCase):
         _, duty = map_joystick_axis_constrained(
             2000, cal, False, 1000, 1500, 2000, min_duty=6143, max_duty=8601)
         self.assertEqual(duty, 8601)  # clamped by max
+
+
+class TestMotorMidSafety(unittest.TestCase):
+    def test_requires_park_and_new_mid_inside_throttle_limits(self):
+        self.assertTrue(can_set_motor_mid(9000, True, 4915, 9830))
+        self.assertFalse(can_set_motor_mid(9000, False, 4915, 9830))
+        self.assertFalse(can_set_motor_mid(9000, True, 4915, 8601))
+        self.assertFalse(can_set_motor_mid(8601, True, 4915, 8601))
+        self.assertFalse(can_set_motor_mid(4915, True, 4915, 9830))
+
+    def test_cpp_save_guard_matches_policy(self):
+        source = JOYSTICK_CAL_CPP.read_text(encoding="utf-8")
+        match = re.search(r"bool saveMotorMid\(int16_t duty\)\s*\{(.*?)^\}",
+                          source, re.DOTALL | re.MULTILINE)
+        self.assertIsNotNone(match)
+        body = match.group(1)
+        self.assertIn("car_output.park != PARK_LOCKED", body)
+        self.assertIn("joystick_cal.throttle_min_duty >= duty", body)
+        self.assertIn("joystick_cal.throttle_max_duty <= duty", body)
 
 
 class TestPersistedThrottleLimitLoading(unittest.TestCase):

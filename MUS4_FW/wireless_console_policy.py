@@ -2,12 +2,13 @@
 # - PUBLIC/OTA/校准/显示日志/WIFI_STA_APPLY|CLEAR/TEST 系：固件 equalsIgnoreCase，
 #   即 strip 后忽略大小写的精确等值（不允许带参数后缀）；
 # - AUTH: / SERVO_MID 系 / WIFI_STA_SSID: / WIFI_STA_PASSWORD: / MODE：固件
-#   startsWith，大小写敏感前缀。
+#   startsWith，大小写敏感前缀；MOTOR_MID 查询为精确匹配，设置前缀需 Park。
 PUBLIC_COMMANDS = {"PING", "STATUS", "WIFI_STA_STATUS"}
 AUTH_PREFIX = "AUTH:"
 PARK_LOCKED_COMMANDS = {"TEST", "TEST_TUI", "BENCH", "STRESS", "REGRESS", "FILTER_TEST", "STEER_CAL", "CAL_SAVE", "CAL_RETRY", "CAL_ABORT", "CAL_RESET", "CAL_STATUS", "JOYSTICK_CAL", "JOYSTICK_SAVE", "JOYSTICK_RETRY", "JOYSTICK_ABORT", "JOYSTICK_RESET"}
-GENERAL_AUTHENTICATED_COMMANDS = {"ANSI", "NOANSI", "FILTER_DEBUG", "LOG_WEB", "LOG_SERIAL", "JOYSTICK_STATUS"}
-GENERAL_AUTHENTICATED_PREFIXES = ("SERVO_MID", "MOTOR_MID", "THROTTLE_MIN", "THROTTLE_MAX")
+GENERAL_AUTHENTICATED_COMMANDS = {"ANSI", "NOANSI", "FILTER_DEBUG", "LOG_WEB", "LOG_SERIAL", "JOYSTICK_STATUS", "MOTOR_MID"}
+GENERAL_AUTHENTICATED_PREFIXES = ("SERVO_MID", "THROTTLE_MIN", "THROTTLE_MAX")
+PARK_LOCKED_PREFIXES = ("MOTOR_MID ",)
 WIFI_STA_CONFIG_COMMANDS = {"WIFI_STA_APPLY", "WIFI_STA_CLEAR"}
 WIFI_STA_CONFIG_PREFIXES = ("WIFI_STA_SSID:", "WIFI_STA_PASSWORD:")
 CALIBRATION_COMMANDS = {"STEER_CAL", "CAL_SAVE", "CAL_RETRY", "CAL_ABORT", "CAL_RESET", "CAL_STATUS", "JOYSTICK_CAL", "JOYSTICK_SAVE", "JOYSTICK_RETRY", "JOYSTICK_ABORT", "JOYSTICK_RESET"}
@@ -63,7 +64,7 @@ def is_wireless_command_allowed(line, authenticated, park_locked, *, dev_mode=Fa
     if upper in OTA_STATUS_COMMANDS or upper in OTA_CLOSE_COMMANDS:
         return web_dev_mode or authed
     # DEV ON 显式白名单：显示/日志切换、Wi-Fi STA 配置类命令。
-    # SERVO_MID/MOTOR_MID/THROTTLE_MIN/THROTTLE_MAX 与 WIFI_STA_SSID:/
+    # SERVO_MID/THROTTLE_MIN/THROTTLE_MAX 与 WIFI_STA_SSID:/
     # WIFI_STA_PASSWORD: 为大小写敏感前缀，其余为 equalsIgnoreCase 精确等值。
     if (upper in GENERAL_AUTHENTICATED_COMMANDS
             or stripped.startswith(GENERAL_AUTHENTICATED_PREFIXES)
@@ -79,7 +80,7 @@ def is_wireless_command_allowed(line, authenticated, park_locked, *, dev_mode=Fa
     # 模式命令需认证，Park 锁定下也允许（油门仍钳 0）；前缀大小写敏感。
     if is_wireless_mode_command(stripped):
         return True
-    if upper in PARK_LOCKED_COMMANDS:
+    if upper in PARK_LOCKED_COMMANDS or stripped.startswith(PARK_LOCKED_PREFIXES):
         return park_locked
     return is_control_command(line)
 

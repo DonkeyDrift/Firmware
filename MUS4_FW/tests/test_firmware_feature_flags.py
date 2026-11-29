@@ -295,7 +295,10 @@ def test_firmware_version_is_current_and_changelog_is_ordered():
     build_info = BUILD_INFO.read_text(encoding="utf-8")
     changelog = CHANGELOG.read_text(encoding="utf-8")
 
-    assert '#define MUS4_FIRMWARE_VERSION "v1.10.18"' in build_info
+    assert '#define MUS4_FIRMWARE_VERSION "v1.10.21"' in build_info
+    assert "v1.10.20" in changelog
+    assert "v1.10.19" in changelog
+    assert "v1.10.18" in changelog
     assert "v1.10.17" in changelog
     assert "v1.10.16" in changelog
     assert "v1.10.15" in changelog
@@ -1883,7 +1886,7 @@ def test_wifi_ota_status_helpers_are_split_from_sketch():
     assert "return !os.inProgress;" in ota_source
     assert "line.substring(11).equals(WIFI_CONSOLE_AP_PASSWORD)" in ota_source
     assert "out.println(\"NACK:AUTH_REQUIRED\")" in ota_source
-    assert "sb.errors++" in ota_source
+    assert "serialBufIncrementErrors(sb);" in ota_source
     assert "os.lastProgressPct = 0" in ota_source
     assert "OTA_READY ip=%s port=%u ttl_ms=%lu" in ota_source
     assert "mus4LogLine(\"ota\", \"ready: local\")" in ota_source
@@ -1900,7 +1903,7 @@ def test_wifi_ota_status_helpers_are_split_from_sketch():
     assert "out.println(\"NACK:AUTH_REQUIRED\")" in ota_source
     assert "if (car_output.park != PARK_LOCKED)" in ota_source
     assert "out.println(\"NACK:PARK_REQUIRED\")" in ota_source
-    assert "wifiConsoleBuf.errors++" in ota_source
+    assert ota_source.count("serialBufIncrementErrors(wifiConsoleBuf);") == 2
     assert "mus4LogLine(\"ota\", webDevMode ? \"ready: web_dev\" : \"ready\")" in ota_source
     assert "if (ws.devModeEnabled) keepDevModeOtaWindowActive(os, ws)" in ota_source
     assert "if (!os.windowOpen) return" in ota_source
@@ -6065,6 +6068,35 @@ def test_board_profile_selects_communication_layout():
         assert "BoardProfile" in doc_text
 
 
+def _pilot_sequence_fresh(seq, last_seq, now_ms, last_frame_ms):
+    if seq < 0 or last_seq < 0:
+        return True
+    if now_ms - last_frame_ms > 500:
+        return True
+    return 0 < ((seq - last_seq) & 0xFFFF) < 0x8000
+
+
+def test_pilot_sequence_rejects_replay_and_old_frames():
+    assert _pilot_sequence_fresh(100, -1, 100, 0)
+    assert _pilot_sequence_fresh(101, 100, 200, 100)
+    assert not _pilot_sequence_fresh(100, 100, 200, 100)
+    assert not _pilot_sequence_fresh(99, 100, 200, 100)
+    assert _pilot_sequence_fresh(0, 65535, 200, 100)
+    assert _pilot_sequence_fresh(0, 100, 700, 100)
+    assert _pilot_sequence_fresh(-1, 100, 200, 100)
+
+
+def test_pilot_sequence_guard_precedes_control_commit():
+    source = (PROJECT_ROOT / "libraries/mus4_command/src/CommandDispatcher.cpp").read_text(encoding="utf-8")
+    assert "static bool isFreshPilotSequence(int seq, unsigned long now)" in source
+    assert "(int16_t)(seq - lastSeq) > 0" in source
+    ok_branch = re.search(r"if \(ok\) \{(?P<body>.*?)\n    \}", source, re.DOTALL).group("body")
+    guard = ok_branch.index("isFreshPilotSequence(seq, millis())")
+    throttle = ok_branch.index("pilot_data.throttle = t;")
+    timestamp = ok_branch.index("pilot_last_frame_ms = millis();")
+    assert guard < throttle < timestamp
+
+
 def test_pilot_stream_failsafe_stamps_last_frame_ms():
     """v1.10.15（#185）：dispatchCommandLine 每次成功解析 pilot T:S 帧都要刷新
     pilot_last_frame_ms 时间戳并对外导出——这是 FULL_AUTO 失效保护的唯一判据来源，
@@ -6116,8 +6148,9 @@ def test_pilot_stream_failsafe_full_auto_timeout_cuts_throttle():
     # 超时 → 油门 0；正常流 → 仍直读 pilot_data.throttle（不误杀）
     assert "car_output.throttle = 0;" in full_auto
     assert "car_output.throttle = pilot_data.throttle;" in full_auto
-    # 转向超时回中（0 过 drift assist 与 pilot 发 0 等价），正常流直读
-    assert "apply_drift_assist(pilotAlive ? pilot_data.steering : 0)" in full_auto
+    # 转向：失效时绕过 drift assist 直接回中，并清空辅助状态；正常流才应用辅助
+    assert "pilotAlive ? apply_drift_assist(pilot_data.steering) : 0" in full_auto
+    assert "reset_drift_assist_state();" in full_auto
     # 告警只在失效/恢复状态变化沿打一次（防 60Hz 刷屏），且有恢复日志
     assert "pilotFailsafeActive" in full_auto
     assert 'mus4Logf("failsafe"' in full_auto
@@ -6154,6 +6187,24 @@ def test_drift_assist_valid_check_before_enabled_return():
     valid_idx = fn.index("mpu6050Data.valid")
     filter_idx = fn.index("gyro_z_filtered = gyro_z_filtered *")
     assert enabled_idx < valid_idx < filter_idx
+
+
+def test_drift_assist_reset_clears_compensation_without_disabling_feature():
+    src = (PROJECT_ROOT / "libraries/mus4_control/src/DriftAssist.cpp").read_text(encoding="utf-8")
+    header = (PROJECT_ROOT / "libraries/mus4_control/src/DriftAssist.h").read_text(encoding="utf-8")
+    assert "void reset_drift_assist_state();" in header
+    match = re.search(r"void reset_drift_assist_state\(\)\s*\{(.*?)^\}", src, re.DOTALL | re.MULTILINE)
+    assert match is not None
+    body = match.group(1)
+    for assignment in (
+        "drift_assist_active = false;",
+        "drift_compensation = 0.0f;",
+        "gyro_z_filtered = 0.0f;",
+        "drift_yaw_error = 0.0f;",
+        "drift_steering_correction = 0.0f;",
+    ):
+        assert assignment in body
+    assert "drift_assist_enabled = false;" not in body
 
 
 def test_control_mixer_park_branches_run_emergency_stop_fsm():
@@ -6233,8 +6284,9 @@ def test_pilot_stream_failsafe_semi_auto_timeout_centers_steering():
     # 超时判据与 FULL_AUTO 对齐：pilot_last_frame_ms + PILOT_SIGNAL_TIMEOUT_MS
     assert "millis() - pilot_last_frame_ms" in semi_auto
     assert "PILOT_SIGNAL_TIMEOUT_MS" in semi_auto
-    # 转向：超时回中（0 过 drift assist 与 pilot 发 0 等价），正常流直读
-    assert "apply_drift_assist(pilotAlive ? pilot_data.steering : 0)" in semi_auto
+    # 转向：失效时绕过 drift assist 直接回中，并清空辅助状态；正常流才应用辅助
+    assert "pilotAlive ? apply_drift_assist(pilot_data.steering) : 0" in semi_auto
+    assert "reset_drift_assist_state();" in semi_auto
     # RC 油门不变：仍由 RC 摇杆映射驱动，SEMI_AUTO 分支不做油门清零
     assert "mapJoystickAxis(rc_data.throttle," in semi_auto
     assert "car_output.throttle = 0;" not in semi_auto

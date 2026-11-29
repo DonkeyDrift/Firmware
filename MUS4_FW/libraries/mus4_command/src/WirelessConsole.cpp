@@ -123,6 +123,7 @@ bool isWifiStaConfigCommand(const String& line)
 bool isParkLockedWirelessCommand(const String& line)
 {
     return isWirelessOtaOpenCommand(line) ||
+        line.startsWith("MOTOR_MID ") ||
         line.equalsIgnoreCase("STEER_CAL") ||
         line.equalsIgnoreCase("CAL_SAVE") ||
         line.equalsIgnoreCase("CAL_RETRY") ||
@@ -178,7 +179,7 @@ bool isWirelessCommandAllowed(const String& line, WirelessCommandOrigin origin, 
     if (isWirelessOtaOpenCommand(line)) return (webDevMode || authed) && car_output.park == PARK_LOCKED;
     if (isWirelessOtaStatusCommand(line) || isWirelessOtaCloseCommand(line)) return webDevMode || authed;
     // DEV ON 显式白名单：显示/日志切换、Wi-Fi STA 配置类命令。
-    if (line.equalsIgnoreCase("ANSI") || line.equalsIgnoreCase("NOANSI") || line.equalsIgnoreCase("FILTER_DEBUG") || line.equalsIgnoreCase("LOG_WEB") || line.equalsIgnoreCase("LOG_SERIAL") || line.equalsIgnoreCase("JOYSTICK_STATUS") || line.startsWith("SERVO_MID") || line.startsWith("MOTOR_MID") || line.startsWith("THROTTLE_MIN") || line.startsWith("THROTTLE_MAX") || isWifiStaConfigCommand(line)) return authed || webDevMode;
+    if (line.equalsIgnoreCase("ANSI") || line.equalsIgnoreCase("NOANSI") || line.equalsIgnoreCase("FILTER_DEBUG") || line.equalsIgnoreCase("LOG_WEB") || line.equalsIgnoreCase("LOG_SERIAL") || line.equalsIgnoreCase("JOYSTICK_STATUS") || line.startsWith("SERVO_MID") || line.equalsIgnoreCase("MOTOR_MID") || line.startsWith("THROTTLE_MIN") || line.startsWith("THROTTLE_MAX") || isWifiStaConfigCommand(line)) return authed || webDevMode;
     // DEV ON 允许校准命令免认证（但仍需 Park 锁定）。
     if (webDevMode && isCalibrationCommand(line)) return car_output.park == PARK_LOCKED;
     // 其余命令（控制 / 诊断）严格要求认证，不读 webDevMode。
@@ -211,7 +212,7 @@ void processWirelessConsoleLine(const String& line, Print& out, WirelessCommandO
         } else {
             out.println("NACK:UNAUTHORIZED");
         }
-        wifiConsoleBuf.errors++;
+        serialBufIncrementErrors(wifiConsoleBuf);
         return;
     }
     if (isWirelessOtaOpenCommand(line)) {

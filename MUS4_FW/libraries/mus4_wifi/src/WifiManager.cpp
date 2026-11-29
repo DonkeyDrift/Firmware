@@ -1490,7 +1490,7 @@ void updateWifiConsole()
             } else {
                 wifiConsoleBuf.len = 0;
                 wifiConsoleBuf.overflow = true;
-                wifiConsoleBuf.errors++;
+                serialBufIncrementErrors(wifiConsoleBuf);
                 wifiConsoleClient.println("NACK:OVERFLOW");
             }
         }

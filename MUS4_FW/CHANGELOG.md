@@ -1,3 +1,59 @@
+## 2026-12-01 v1.10.30
+
+- diag(ota): 增加一次性 TCP 443/80 连通性探测（Issue #222 续）——v1.10.29 复用云端 worker 后 Web/WDT 恢复正常、worker 栈高水位 3.8KB，但 TLS 仍失败；DNS 已确认成功，需区分路由器禁止出站与 TLS/堆问题
+  - `libraries/mus4_update/src/FirmwareUpdater.cpp`：首次查新记录 `update tcp443=N tcp80=N`，完成后立即关闭探测连接。
+  - 验证：定向测试通过；编译经 CI；实车 OTA 后按 TCP 探测结果判定网络阻塞或 TLS 问题。
+
+## 2026-12-01 v1.10.29
+
+- fix(ota,cloud): 一键更新复用云端 TLS worker（Issue #222 根因修复）——v1.10.28 取证 `update dns=1` 但 TLS 必败：独立 update worker 的 8KB 任务栈把 8BIT 池从 ~49.7KB 压到 ~41.7KB，低于 TLS 握手峰值 ~48.8KB
+  - `mus4_cloud/CloudReporter.h/.cpp`：新增 `requestTlsJob()`，云端 worker 线程内执行临时 TLS job；`mus4_update` 正常路径不再创建独立 worker，查新/下载作为 job 排队，复用既有 8KB 栈；云端未启用时才回退独立 worker。
+  - `mus4_update/FirmwareUpdater.cpp`：主循环只做到期调度与 job 排队，`runFirmwareUpdateJob()` 执行一次查新+必要下载；保留共享 TLS 锁、JsonInput、DNS 诊断与 core1/priority0 回退。
+  - 验证：定向 updater+cloud 227 项通过；编译经 CI；实车 OTA 后确认堆画像恢复、DNS/TLS 查新成功、无 TASK_WDT。
+
+## 2026-11-30 v1.10.28
+
+- diag(ota): 查新增加 DNS 解析日志与独立错误码（Issue #222 续）——v1.10.27 已不再 TASK_WDT，但 `GitHub http -1` 无法区分 DNS 与 TLS；显式 `WiFi.hostByName("api.github.com")` 并记录结果，DNS 失败返回 `GitHub dns failed`
+  - `libraries/mus4_update/src/FirmwareUpdater.cpp`：查新在共享 TLS 锁内先解析 DNS 并日志 `update dns=N ip=...`；错误码 -2 区分 DNS 失败。
+  - 验证：定向测试通过；编译经 CI；实车 OTA 后按日志判定是车端 DNS 还是 TLS/网络问题。
+
+## 2026-11-30 v1.10.27
+
+- fix(ota): 一键更新 worker 降到 core1/priority0（Issue #222 续）——v1.10.26 JsonInput 后仍 TASK_WDT，阻塞时长约 30s 与 lwIP DNS 默认超时一致；`HTTPClient` connect timeout 不覆盖 `hostByName()` 的阻塞解析
+  - `libraries/mus4_update/src/FirmwareUpdater.cpp`：worker 从 core0/priority1 改为 core1/priority0，低于控制 loop(priority1)，DNS/TLS 忙等时 loop/idle 仍可调度；`tests/test_firmware_auto_update.py` 钉住调度参数。
+  - 验证：定向 227 项通过；编译经 CI；实车 OTA 后手动查新不再 TASK_WDT 为最终验收。
+
+## 2026-11-30 v1.10.26
+
+- fix(ota): JSON 扫描避开 NetworkClientSecure::peek 忙等（Issue #222 根因修复）——v1.10.25 实车仍 TASK_WDT，查 core 3.3.12 源码确认 `NetworkClientSecure::peek()` 走 `Stream::timedRead()`，无 yield 地忙等 `read()`；JSON 扫描频繁 peek 会饿死 idle/loopTask
+  - `libraries/mus4_update/src/FirmwareUpdater.cpp`：新增 `JsonInput` 单字节回推包装，peek 改为 `available()+read()`，等待数据时 `vTaskDelay(1)`；所有 JSON 扫描函数改走该包装，不再调用 secure stream 的 `peek()`。
+  - 验证：定向 updater+cloud 227 项通过；编译经 CI；实车 OTA 后手动查新不再 TASK_WDT 为最终验收。
+
+## 2026-11-30 v1.10.25
+
+- fix(ota): 查新 HTTPS 超时压到看门狗以下（Issue #222 续）——v1.10.24 共享 TLS 锁后仍复现 TASK_WDT，确认根因是 GitHub 握手/读取阻塞 core0 超过 loopTask 5s 看门狗；connect 10s→3s、read 15s→5s，GET 前后主动 yield，失败即退避下次再试
+  - `libraries/mus4_update/src/FirmwareUpdater.cpp`：`kConnectTimeoutMs=3000`、`kReadTimeoutMs=5000`；`tests/test_firmware_auto_update.py` 钉住超时值。
+  - 验证：定向 updater+cloud 227 项通过；编译经 CI；实车 OTA 后手动查新不再 TASK_WDT 为最终验收。
+
+## 2026-11-30 v1.10.24
+
+- fix(ota,cloud): 一键更新与云端上报共享 TLS 互斥体（Issue #222 续）——v1.10.23 实车手动查新稳定触发 TASK_WDT：两个模块同时做 WiFiClientSecure 握手，8BIT 池被双会话打穿
+  - `mus4_cloud/CloudReporter.h/.cpp`：新增 `sharedTlsMutex()`，云端每跳上报在锁内完成堆门限检查、握手、响应与 `client.stop()`；无论云端开关是否启用都提供锁。
+  - `mus4_update/FirmwareUpdater.cpp`：查新与资产下载同样在锁内执行，且查新在拿到锁后重新测堆；`library.properties` 增加 mus4_cloud 依赖。锁用完即释放，云端心跳最多等待一次查新/下载结束。
+  - 验证：定向 updater+cloud 31 项通过；编译经 CI；实车 OTA 后手动查新不再 TASK_WDT 为最终验收。
+
+## 2026-11-30 v1.10.23
+
+- fix(ota): 查新堆门限改为与云端同款双档（Issue #222 续）——v1.10.22 只用宽松 40/34KB 在实车长跑碎片堆上硬握手，把 8BIT 池打到 min_heap8=184B、云端上报一起 -1；改为开机干净窗口(5min)用 40/34KB 抢首查、窗口后用严格 64/49KB 只在堆健康时握手，失败退避封顶 30min
+  - `libraries/mus4_update/src/FirmwareUpdater.cpp`：`heapGateOk()` 按 `millis()<kEarlyWindowMs` 选档；`kBackoffCapMs` 30min；`tests/test_firmware_auto_update.py` 钉住双档常量与窗口语义。
+  - 实车：v1.10.22 OTA 刷入验证暴露碎片堆硬握手问题；v1.10.23 修复后待再次 OTA 验证首查窗口内成功查新、窗口外不硬试。
+
+## 2026-11-30 v1.10.22
+
+- fix(ota): 一键更新低堆门限对齐实车画像（Issue #222）——TLS 查新门限从严格 free8≥64KB/max_blk≥40KB 放宽为 free8≥40KB/max_blk≥34KB，与 CloudReporter 早期窗口同款；修复实车长跑后 free8 稳定在 42–47KB 时每轮查新被零分配跳过、顶栏更新按钮永不出现的问题
+  - `libraries/mus4_update/src/FirmwareUpdater.cpp`：`kHeapFreeFloor`/`kHeapMaxBlockFloor` 调整，注释记录实测依据；`tests/test_firmware_auto_update.py` 钉住门限值防回归。
+  - 验证：定向测试 7 passed；全量 pytest 483 passed（1 项 Tony 基线既有失败与本改动无关）；编译经 PR CI（本仓 CI 仅 main 触发，按惯例走临时 main 分支）。
+
 # CHANGELOG.md
 
 ## 2026-11-30 v1.10.26

@@ -28,4 +28,15 @@ void update();
 /// 是否已启用云端上报（编译期开关）。
 bool isConfigured();
 
+/// 全固件共享的 TLS 互斥体：云端上报与一键更新查新/下载必须串行，
+/// 避免两个 WiFiClientSecure 同时握手把 8BIT 池打穿（Issue #222）。
+/// 无论 ENABLE_CLOUD_REPORT 是否开启都可用。
+SemaphoreHandle_t sharedTlsMutex();
+
+/// 提交一个临时 TLS job 给云端 worker 执行（同线程、复用已有任务栈）。
+/// 一键更新借此避免再建一个 8KB worker 把 8BIT 池压到 TLS 握手峰值以下。
+/// job 必须在返回前完成；多次请求只保留最新一个。
+using TlsJob = void (*)();
+void requestTlsJob(TlsJob job);
+
 }  // namespace mus4cloud

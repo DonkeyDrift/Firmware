@@ -53,6 +53,43 @@
 #include "FirmwareConfig.h"
 #include "Mus4Log.h"
 
+namespace mus4cloud {
+static SemaphoreHandle_t s_sharedTlsMutex = nullptr;
+static portMUX_TYPE s_tlsJobMux = portMUX_INITIALIZER_UNLOCKED;
+static TlsJob s_pendingTlsJob = nullptr;
+static volatile bool s_tlsJobPending = false;
+
+SemaphoreHandle_t sharedTlsMutex()
+{
+    if (s_sharedTlsMutex == nullptr) {
+        s_sharedTlsMutex = xSemaphoreCreateMutex();
+    }
+    return s_sharedTlsMutex;
+}
+
+void requestTlsJob(TlsJob job)
+{
+    if (job == nullptr) return;
+    portENTER_CRITICAL(&s_tlsJobMux);
+    s_pendingTlsJob = job;
+    s_tlsJobPending = true;
+    portEXIT_CRITICAL(&s_tlsJobMux);
+}
+
+static TlsJob takeTlsJob()
+{
+    TlsJob job = nullptr;
+    portENTER_CRITICAL(&s_tlsJobMux);
+    if (s_tlsJobPending) {
+        job = s_pendingTlsJob;
+        s_pendingTlsJob = nullptr;
+        s_tlsJobPending = false;
+    }
+    portEXIT_CRITICAL(&s_tlsJobMux);
+    return job;
+}
+}  // namespace mus4cloud
+
 // 引入编译期 URL。WirelessSecrets.h 是本机本地文件、不入库，
 // 参照 WifiStaConfig.cpp 的 __has_include 模式：提供时优先用它。
 #if defined(ENABLE_CLOUD_REPORT)
@@ -283,6 +320,13 @@ static void cloudReportTask(void* parameter)
     http.setConnectTimeout(CLOUD_REPORT_HTTP_TIMEOUT_MS);
     http.setTimeout(CLOUD_REPORT_HTTP_READ_TIMEOUT_MS);
 
+    // 云端上报与一键更新共享同一把 TLS 锁：任一时刻只允许一个模块做
+    // WiFiClientSecure 握手，避免双会话把 8BIT 池打穿（Issue #222）。
+    struct TlsLease {
+        TlsLease() { xSemaphoreTake(sharedTlsMutex(), portMAX_DELAY); }
+        ~TlsLease() { xSemaphoreGive(sharedTlsMutex()); }
+    };
+
     for (;;) {
         if (WiFi.status() != WL_CONNECTED) {
             vTaskDelay(pdMS_TO_TICKS(CLOUD_REPORT_WORKER_POLL_MS));
@@ -294,6 +338,14 @@ static void cloudReportTask(void* parameter)
             continue;
         }
 
+        // 一键更新查新/下载作为临时 TLS job 在本 worker 线程执行，复用现有
+        // 8KB 任务栈，避免额外 worker 栈把 8BIT 池压到 TLS 握手峰值以下。
+        TlsJob job = takeTlsJob();
+        if (job != nullptr) {
+            job();
+            continue;
+        }
+
         unsigned long now = millis();
         // 每次重读 localIP，避免网页上留着旧地址；重试节奏统一由
         // retryIntervalMs 推导：早期窗口 15s 积极重试 → 成功后 5 分钟稳态 →
@@ -302,6 +354,7 @@ static void cloudReportTask(void* parameter)
         unsigned long interval = retryIntervalMs(now, everSucceeded, consecutiveFailures);
 
         if (!reportedOnce || ipChanged || (now - lastReportMs) >= interval) {
+            TlsLease tlsLease;
             ReportAttemptResult result = {};
             // 8BIT 池实测先于任何网络动作：冷态（纪元已释放/尚未建立）时
             // 门限不达标 → 本次零分配跳过，不给 DRAM 池加 48KB 冲击；
@@ -489,6 +542,10 @@ void update() {}
 bool isConfigured()
 {
     return false;
+}
+
+void requestTlsJob(TlsJob)
+{
 }
 
 }  // namespace mus4cloud

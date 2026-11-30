@@ -1,5 +1,12 @@
 # CHANGELOG.md
 
+## 2026-11-30 v1.10.24
+
+- safety(pilot): 显式负序号不再被当作无序号放行（Issue #228）
+  - `libraries/mus4_command/src/CommandParser.cpp`：checksum 与无 checksum 两条序号解析路径均拒绝负数，避免 `T:S:-1` 持续刷新存活时间。
+  - `tests/test_firmware_feature_flags.py`：新增两条解析路径必须包含负序号守卫的契约回归；修复前失败，修复后通过。
+  - 验证：负序号/防重放定向 **3 passed**；固件全量 **488 passed, 1 skipped + 31 subtests**；隔离 Arduino CLI 1.6.0 + ESP32 3.3.12 核心真实编译通过，SHA-256 `d60760ba971cd56b8fc61a26b0f72e1a081bbf5bebb81e1973e0020dbee242e9`。BuildInfo 升至 v1.10.24。
+
 ## 2026-11-30 v1.10.23
 
 - safety(boot): 传感器初始化前先建立中立 PWM 与 Park，失败有界降级（Issue #219）

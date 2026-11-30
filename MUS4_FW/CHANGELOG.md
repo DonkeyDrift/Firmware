@@ -1,3 +1,9 @@
+## 2026-11-30 v1.10.22
+
+- fix(ota): 一键更新低堆门限对齐实车画像（Issue #222）——TLS 查新门限从严格 free8≥64KB/max_blk≥40KB 放宽为 free8≥40KB/max_blk≥34KB，与 CloudReporter 早期窗口同款；修复实车长跑后 free8 稳定在 42–47KB 时每轮查新被零分配跳过、顶栏更新按钮永不出现的问题
+  - `libraries/mus4_update/src/FirmwareUpdater.cpp`：`kHeapFreeFloor`/`kHeapMaxBlockFloor` 调整，注释记录实测依据；`tests/test_firmware_auto_update.py` 钉住门限值防回归。
+  - 验证：定向测试 7 passed；全量 pytest 483 passed（1 项 Tony 基线既有失败与本改动无关）；编译经 PR CI（本仓 CI 仅 main 触发，按惯例走临时 main 分支）。
+
 # CHANGELOG.md
 
 ## 2026-11-29 v1.10.21

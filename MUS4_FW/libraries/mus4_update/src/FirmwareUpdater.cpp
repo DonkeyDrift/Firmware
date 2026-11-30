@@ -584,6 +584,18 @@ FetchOutcome fetchReleaseInfo(bool beta, ReleaseInfo& out, bool& foundAny, int* 
         if (httpCodeOut != nullptr) *httpCodeOut = -2;
         return FETCH_HTTP_ERROR;
     }
+    // 一次性 TCP 连通性诊断：区分路由器禁止出站与 TLS/堆问题。
+    static bool tcpProbed = false;
+    if (!tcpProbed) {
+        tcpProbed = true;
+        WiFiClient probe443;
+        WiFiClient probe80;
+        int ok443 = probe443.connect("api.github.com", 443, 3000);
+        probe443.stop();
+        int ok80 = probe80.connect("api.github.com", 80, 3000);
+        probe80.stop();
+        mus4Logf("ota", "update tcp443=%d tcp80=%d", ok443, ok80);
+    }
     // TLS 会话每次新建、用完即弃（v1.10.17 经验：不跨跳复用 keep-alive）
     WiFiClientSecure client;
     client.setInsecure();

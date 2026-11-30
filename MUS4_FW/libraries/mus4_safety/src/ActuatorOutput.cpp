@@ -25,6 +25,12 @@ void setupActuatorOutput()
 {
     ledcAttachChannel(STEERING_PIN, 300, 14, CH_STEERING);
     ledcAttachChannel(THROTTLE_PIN, 300, 14, CH_THROTTLE);
+    active_servo_mid = servo_mid_v;
+    active_motor_mid = motor_mid_v;
+    actuator_steering_duty = servo_mid_v;
+    actuator_throttle_duty = motor_mid_v;
+    ledcWriteChannel(CH_STEERING, servo_mid_v);
+    ledcWriteChannel(CH_THROTTLE, motor_mid_v);
 }
 
 void updateActuatorOutput()

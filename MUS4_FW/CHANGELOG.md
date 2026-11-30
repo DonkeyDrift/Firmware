@@ -1,3 +1,9 @@
+## 2026-11-30 v1.10.26
+
+- fix(ota): JSON 扫描避开 NetworkClientSecure::peek 忙等（Issue #222 根因修复）——v1.10.25 实车仍 TASK_WDT，查 core 3.3.12 源码确认 `NetworkClientSecure::peek()` 走 `Stream::timedRead()`，无 yield 地忙等 `read()`；JSON 扫描频繁 peek 会饿死 idle/loopTask
+  - `libraries/mus4_update/src/FirmwareUpdater.cpp`：新增 `JsonInput` 单字节回推包装，peek 改为 `available()+read()`，等待数据时 `vTaskDelay(1)`；所有 JSON 扫描函数改走该包装，不再调用 secure stream 的 `peek()`。
+  - 验证：定向 updater+cloud 227 项通过；编译经 CI；实车 OTA 后手动查新不再 TASK_WDT 为最终验收。
+
 ## 2026-11-30 v1.10.25
 
 - fix(ota): 查新 HTTPS 超时压到看门狗以下（Issue #222 续）——v1.10.24 共享 TLS 锁后仍复现 TASK_WDT，确认根因是 GitHub 握手/读取阻塞 core0 超过 loopTask 5s 看门狗；connect 10s→3s、read 15s→5s，GET 前后主动 yield，失败即退避下次再试

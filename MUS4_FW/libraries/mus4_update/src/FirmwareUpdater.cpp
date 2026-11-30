@@ -233,7 +233,43 @@ bool semverGreater(const char* cand, const char* cur)
 // 的 browser_download_url / size / digest；其余值跳过。全程无大缓冲（GitHub
 // /releases 列表可达几十 KB，不能整读进堆）。
 
-void scanSkipWs(Stream& s)
+// NetworkClientSecure::peek() 在 core 3.3.12 内部走 Stream::timedRead()，
+// 该实现无 yield 地忙等 read()，JSON 扫描频繁 peek 时会饿死 idle/loopTask
+// 并触发 TASK_WDT（Issue #222 实车复现）。这里用单字节回推 + available()
+// 实现非阻塞 peek；等待数据时 vTaskDelay(1) 主动让出 CPU。
+class JsonInput {
+public:
+    explicit JsonInput(Stream& stream) : _stream(stream) {}
+
+    int peek()
+    {
+        if (_pushback >= 0) return _pushback;
+        const unsigned long startMs = millis();
+        for (;;) {
+            if (_stream.available() > 0) {
+                int c = _stream.read();
+                if (c >= 0) _pushback = c;
+                return c;
+            }
+            if (!_stream.connected()) return -1;
+            if (millis() - startMs > (unsigned long)kReadTimeoutMs) return -1;
+            vTaskDelay(pdMS_TO_TICKS(1));
+        }
+    }
+
+    int read()
+    {
+        int c = peek();
+        if (c >= 0) _pushback = -1;
+        return c;
+    }
+
+private:
+    Stream& _stream;
+    int _pushback = -1;
+};
+
+void scanSkipWs(JsonInput& s)
 {
     int c;
     while ((c = s.peek()) != -1 && (c == ' ' || c == '\t' || c == '\n' || c == '\r')) {
@@ -241,13 +277,13 @@ void scanSkipWs(Stream& s)
     }
 }
 
-bool scanExpect(Stream& s, char c)
+bool scanExpect(JsonInput& s, char c)
 {
     scanSkipWs(s);
     return s.read() == c;
 }
 
-bool scanReadString(Stream& s, String& out, size_t maxLen)
+bool scanReadString(JsonInput& s, String& out, size_t maxLen)
 {
     scanSkipWs(s);
     if (s.read() != '"') return false;
@@ -291,7 +327,7 @@ bool scanReadString(Stream& s, String& out, size_t maxLen)
 }
 
 /// 跳过任意 JSON 值（string/number/literal/object/array），depth 限制防失控。
-bool scanSkipValue(Stream& s, int depth = 0)
+bool scanSkipValue(JsonInput& s, int depth = 0)
 {
     scanSkipWs(s);
     int c = s.peek();
@@ -333,7 +369,7 @@ bool scanSkipValue(Stream& s, int depth = 0)
     }
 }
 
-bool scanReadNumber(Stream& s, long& out)
+bool scanReadNumber(JsonInput& s, long& out)
 {
     scanSkipWs(s);
     bool any = false;
@@ -354,7 +390,7 @@ bool scanReadNumber(Stream& s, long& out)
 }
 
 /// 扫描 assets 数组，捕获平台资产（name==kAssetName）的下载信息。
-bool scanAssetsArray(Stream& s, ReleaseInfo& out, bool& assetFound)
+bool scanAssetsArray(JsonInput& s, ReleaseInfo& out, bool& assetFound)
 {
     if (!scanExpect(s, '[')) return false;
     scanSkipWs(s);
@@ -410,7 +446,7 @@ bool scanAssetsArray(Stream& s, ReleaseInfo& out, bool& assetFound)
 }
 
 /// 扫描单个 release 对象（当前位置在 '{'）。
-bool scanReleaseObject(Stream& s, ReleaseInfo& out, bool& isPrerelease, bool& assetFound)
+bool scanReleaseObject(JsonInput& s, ReleaseInfo& out, bool& isPrerelease, bool& assetFound)
 {
     if (!scanExpect(s, '{')) return false;
     scanSkipWs(s);
@@ -452,7 +488,7 @@ bool scanReleaseObject(Stream& s, ReleaseInfo& out, bool& isPrerelease, bool& as
 /// Beta 渠道：扫描 releases 数组，取「带平台资产的 prerelease 中 semver 最新」。
 ///（GitHub 列表按 created_at 排序，重发布的 draft 会保持旧 created_at，
 /// 因此必须按 tag 排序 —— gym-donkeycar simulator_updater 的同一教训。）
-bool scanReleasesArray(Stream& s, ReleaseInfo& best, bool& foundAny)
+bool scanReleasesArray(JsonInput& s, ReleaseInfo& best, bool& foundAny)
 {
     if (!scanExpect(s, '[')) return false;
     scanSkipWs(s);
@@ -567,12 +603,13 @@ FetchOutcome fetchReleaseInfo(bool beta, ReleaseInfo& out, bool& foundAny, int* 
         return FETCH_PARSE_ERROR;
     }
     bool ok;
+    JsonInput input(*body);
     if (beta) {
-        ok = scanReleasesArray(*body, out, foundAny);
+        ok = scanReleasesArray(input, out, foundAny);
     } else {
         bool pre = false;
         bool assetFound = false;
-        ok = scanReleaseObject(*body, out, pre, assetFound);
+        ok = scanReleaseObject(input, out, pre, assetFound);
         foundAny = ok && assetFound && !out.tag.isEmpty() && !out.url.isEmpty();
     }
     http.end();

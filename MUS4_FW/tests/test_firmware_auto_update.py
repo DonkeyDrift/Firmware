@@ -53,6 +53,8 @@ def test_updater_stages_with_seed_semantics_and_pending_flag():
     assert "class JsonInput" in source
     assert "JsonInput input(*body)" in source
     assert "vTaskDelay(pdMS_TO_TICKS(1))" in source
+    # DNS/TLS 阻塞期间必须让控制 loop 与 idle 可调度：core1/priority0
+    assert "nullptr, 0, nullptr, 1" in source
     # 版本比较容忍 v 前缀；Beta 渠道按 semver 取最新 prerelease
     assert "semverGreater(" in source
     assert "prerelease" in source

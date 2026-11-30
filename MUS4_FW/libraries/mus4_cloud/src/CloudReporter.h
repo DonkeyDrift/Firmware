@@ -33,4 +33,10 @@ bool isConfigured();
 /// 无论 ENABLE_CLOUD_REPORT 是否开启都可用。
 SemaphoreHandle_t sharedTlsMutex();
 
+/// 提交一个临时 TLS job 给云端 worker 执行（同线程、复用已有任务栈）。
+/// 一键更新借此避免再建一个 8KB worker 把 8BIT 池压到 TLS 握手峰值以下。
+/// job 必须在返回前完成；多次请求只保留最新一个。
+using TlsJob = void (*)();
+void requestTlsJob(TlsJob job);
+
 }  // namespace mus4cloud

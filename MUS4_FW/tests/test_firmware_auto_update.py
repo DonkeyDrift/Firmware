@@ -55,6 +55,9 @@ def test_updater_stages_with_seed_semantics_and_pending_flag():
     assert "vTaskDelay(pdMS_TO_TICKS(1))" in source
     # DNS/TLS 阻塞期间必须让控制 loop 与 idle 可调度：core1/priority0
     assert "nullptr, 0, nullptr, 1" in source
+    # 正常路径复用云端 TLS worker，避免额外 8KB 任务栈压垮 TLS 堆
+    assert "mus4cloud::requestTlsJob(runFirmwareUpdateJob)" in source
+    assert "void runFirmwareUpdateJob()" in source
     # 版本比较容忍 v 前缀；Beta 渠道按 semver 取最新 prerelease
     assert "semverGreater(" in source
     assert "prerelease" in source

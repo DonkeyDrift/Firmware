@@ -1,3 +1,10 @@
+## 2026-12-01 v1.10.29
+
+- fix(ota,cloud): 一键更新复用云端 TLS worker（Issue #222 根因修复）——v1.10.28 取证 `update dns=1` 但 TLS 必败：独立 update worker 的 8KB 任务栈把 8BIT 池从 ~49.7KB 压到 ~41.7KB，低于 TLS 握手峰值 ~48.8KB
+  - `mus4_cloud/CloudReporter.h/.cpp`：新增 `requestTlsJob()`，云端 worker 线程内执行临时 TLS job；`mus4_update` 正常路径不再创建独立 worker，查新/下载作为 job 排队，复用既有 8KB 栈；云端未启用时才回退独立 worker。
+  - `mus4_update/FirmwareUpdater.cpp`：主循环只做到期调度与 job 排队，`runFirmwareUpdateJob()` 执行一次查新+必要下载；保留共享 TLS 锁、JsonInput、DNS 诊断与 core1/priority0 回退。
+  - 验证：定向 updater+cloud 227 项通过；编译经 CI；实车 OTA 后确认堆画像恢复、DNS/TLS 查新成功、无 TASK_WDT。
+
 ## 2026-11-30 v1.10.28
 
 - diag(ota): 查新增加 DNS 解析日志与独立错误码（Issue #222 续）——v1.10.27 已不再 TASK_WDT，但 `GitHub http -1` 无法区分 DNS 与 TLS；显式 `WiFi.hostByName("api.github.com")` 并记录结果，DNS 失败返回 `GitHub dns failed`

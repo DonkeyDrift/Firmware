@@ -46,6 +46,9 @@ def test_updater_stages_with_seed_semantics_and_pending_flag():
     assert '#include "CloudReporter.h"' in source
     assert "mus4cloud::sharedTlsMutex()" in source
     assert source.count("TlsLease tlsLease;") >= 2
+    # HTTPS 超时必须短于 loopTask 看门狗，避免 GitHub 慢握手触发 TASK_WDT
+    assert "kConnectTimeoutMs = 3000" in source
+    assert "kReadTimeoutMs = 5000" in source
     # 版本比较容忍 v 前缀；Beta 渠道按 semver 取最新 prerelease
     assert "semverGreater(" in source
     assert "prerelease" in source

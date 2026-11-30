@@ -38,8 +38,11 @@ const unsigned long kFirstCheckDelayMs = 60UL * 1000UL;   // 联网后首查延�
 const unsigned long kTaskPollMs = 1000;                   // worker 空闲轮询节奏
 const unsigned long kStallTimeoutMs = 30UL * 1000UL;      // 下载流空闲兜底
 const unsigned long kOverrideWaitMs = 2000;               // 手动覆盖时等待后台中止的上限
-const int kConnectTimeoutMs = 10000;
-const int kReadTimeoutMs = 15000;
+// GitHub 握手/读取必须短于 loopTask 看门狗（5s）：v1.10.24 实车用
+// 10s/15s 超时，网络稍慢就把 core0 阻塞到 TASK_WDT。3s/5s 失败即退避，
+// 下次再试，绝不长时间占住 WiFi/LWIP 所在核。
+const int kConnectTimeoutMs = 3000;
+const int kReadTimeoutMs = 5000;
 const int kMaxApiCandidates = 64;                         // releases 数组扫描上限（per_page=10 足够）
 const size_t kChunkSize = 1024;                           // 下载块大小（堆上缓冲）
 const uint32_t kUpdateTaskStack = 8192;                   // 与 cloud-report 同级（TLS 握手 ~48KB 堆峰值）
@@ -550,7 +553,9 @@ FetchOutcome fetchReleaseInfo(bool beta, ReleaseInfo& out, bool& foundAny, int* 
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
     http.setConnectTimeout(kConnectTimeoutMs);
     http.setTimeout(kReadTimeoutMs);
+    yield();
     int code = http.GET();
+    yield();
     if (httpCodeOut != nullptr) *httpCodeOut = code;
     if (code != 200) {
         http.end();
@@ -723,7 +728,9 @@ StageOutcome downloadAndStageImage(const ReleaseInfo& target)
             http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
             http.setConnectTimeout(kConnectTimeoutMs);
             http.setTimeout(kReadTimeoutMs);
-            int code = http.GET();
+            yield();
+    int code = http.GET();
+    yield();
             if (code != 200) {
                 errMsg = String("asset download http ") + code;
             } else {

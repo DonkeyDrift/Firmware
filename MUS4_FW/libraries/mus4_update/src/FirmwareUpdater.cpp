@@ -251,7 +251,6 @@ public:
                 if (c >= 0) _pushback = c;
                 return c;
             }
-            if (!_stream.connected()) return -1;
             if (millis() - startMs > (unsigned long)kReadTimeoutMs) return -1;
             vTaskDelay(pdMS_TO_TICKS(1));
         }

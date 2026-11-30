@@ -1,5 +1,14 @@
 # CHANGELOG.md
 
+## 2026-11-30 v1.10.23
+
+- safety(boot): 传感器初始化前先建立中立 PWM 与 Park，失败有界降级（Issue #219）
+  - `MUS4_FW.ino`：`setupActuatorOutput()` 与 Park 锁定状态移到 I2C/传感器初始化之前；传感器缺失不再阻塞控制 loop 启动。
+  - `libraries/mus4_safety/src/ActuatorOutput.cpp`：PWM attach 后立即写标定 `servo_mid_v/motor_mid_v` 中立 duty，并同步活跃中点与最后输出记录。
+  - `libraries/mus4_i2c/src/Sensors.cpp`：INA219/MPU6050 初始化失败移除 `while(1)`，标记 invalid 并有界返回；read 路径在未就绪时保持 invalid，避免失败设备脏读数。现有多级降速/重试与诊断日志保留。
+  - `tests/test_sensor_boot_safety.py`：新增启动顺序、中立 PWM 立即写入、传感器失败不无限阻塞三类回归；修复前 3 failed，修复后通过。
+  - 验证：传感器启动安全定向 **3 passed**；固件全量 **487 passed, 1 skipped + 31 subtests**；隔离 Arduino CLI 1.6.0 + ESP32 3.3.12 核心真实编译通过，SHA-256 `3a959ca21e7f0bc0e3c3dbee410029911a5cac2c86710939c44867ab7f3f7b73`。BuildInfo 升至 v1.10.23。
+
 ## 2026-11-29 v1.10.22
 
 - safety(park): 倒车锁定 Park 也执行完整紧急制动 FSM（Issue #218）

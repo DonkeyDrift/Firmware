@@ -38,7 +38,9 @@ bool parsePilotCommandLine(const String& line, int* throttle, int* steering, int
             int col1 = payload.indexOf(':');
             if (col2 > col1 && col1 > 0) {
                  String seqStr = payload.substring(col2+1);
-                 *seq = seqStr.toInt();
+                 int parsedSeq = seqStr.toInt();
+                 if (parsedSeq < 0) return false;
+                 *seq = parsedSeq;
                  return parseAndValidateCommand(payload.substring(0, col2), throttle, steering);
             }
             return parseAndValidateCommand(payload, throttle, steering);
@@ -50,7 +52,9 @@ bool parsePilotCommandLine(const String& line, int* throttle, int* steering, int
     int col1 = line.indexOf(':');
     if (col2 > col1 && col1 > 0) {
             String seqStr = line.substring(col2+1);
-            *seq = seqStr.toInt();
+            int parsedSeq = seqStr.toInt();
+            if (parsedSeq < 0) return false;
+            *seq = parsedSeq;
             return parseAndValidateCommand(line.substring(0, col2), throttle, steering);
     }
 

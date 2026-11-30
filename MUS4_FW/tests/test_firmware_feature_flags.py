@@ -298,44 +298,13 @@ def test_firmware_version_is_current_and_changelog_is_ordered():
     assert '#define MUS4_FIRMWARE_VERSION "v1.10.30"' in build_info
     assert "v1.10.21" in changelog
     assert "v1.10.22" in changelog
-    assert "v1.10.21" in changelog
     assert "v1.10.23" in changelog
-    assert "v1.10.22" in changelog
-    assert "v1.10.21" in changelog
     assert "v1.10.24" in changelog
-    assert "v1.10.23" in changelog
-    assert "v1.10.22" in changelog
-    assert "v1.10.21" in changelog
     assert "v1.10.25" in changelog
-    assert "v1.10.24" in changelog
-    assert "v1.10.23" in changelog
-    assert "v1.10.22" in changelog
-    assert "v1.10.21" in changelog
     assert "v1.10.26" in changelog
-    assert "v1.10.25" in changelog
-    assert "v1.10.24" in changelog
-    assert "v1.10.23" in changelog
-    assert "v1.10.22" in changelog
-    assert "v1.10.21" in changelog
     assert "v1.10.27" in changelog
-    assert "v1.10.26" in changelog
-    assert "v1.10.25" in changelog
-    assert "v1.10.24" in changelog
-    assert "v1.10.23" in changelog
-    assert "v1.10.22" in changelog
-    assert "v1.10.21" in changelog
     assert "v1.10.28" in changelog
-    assert "v1.10.27" in changelog
-    assert "v1.10.26" in changelog
-    assert "v1.10.25" in changelog
-    assert "v1.10.24" in changelog
-    assert "v1.10.23" in changelog
-    assert "v1.10.22" in changelog
-    assert "v1.10.21" in changelog
     assert "v1.10.29" in changelog
-    assert "v1.10.28" in changelog
-    assert "v1.10.27" in changelog
-    assert "v1.10.26" in changelog
     assert "v1.10.25" in changelog
     assert "v1.10.24" in changelog
     assert "v1.10.23" in changelog
@@ -1140,10 +1109,12 @@ def test_firmware_config_centralizes_core_compile_time_defaults():
 
 
 def test_cloud_report_url_has_in_repo_default_not_only_gitignored_secret():
-    """「找小车」上报地址必须有仓库内默认值（v1.8.77 教训）。
+    """「找小车」上报地址保留仓库内默认值；开关已停用（2026-11-30）。
 
-    干净 worktree / 新 clone 里没有 gitignore 的 WirelessSecrets.h；若上报地址只来自
-    该文件，整块上报代码会被静默编译掉——车明明在线，find-dkc 网页却查不到（用户反馈）。
+    域名 find-dkc.pages.dev 的权威 DNS 已无记录，用户确认功能不要了；开关关闭后
+    CloudReporter.cpp 走 #else 空操作。保留库与默认地址 dormant，日后恢复服务
+    直接取消注释即可；v1.8.77 的教训（地址只放 gitignore 导致整块被编译掉）仍
+    要求默认地址在仓库内。
     """
     config = (
         PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "FirmwareConfig.h"
@@ -1153,17 +1124,20 @@ def test_cloud_report_url_has_in_repo_default_not_only_gitignored_secret():
     ).read_text(encoding="utf-8")
     sketch = MUS4_SKETCH.read_text(encoding="utf-8")
 
-    assert '#define ENABLE_CLOUD_REPORT' in config
+    # 开关已注释（dormant），不再发起 HTTPS 上报
+    assert re.search(r"^\s*//\s*#define ENABLE_CLOUD_REPORT", config, re.MULTILINE)
+    assert not re.search(r"^\s*#define ENABLE_CLOUD_REPORT", config, re.MULTILINE)
+    # 默认地址与库代码保留（日后恢复服务用）
     assert '#define CLOUD_REPORT_URL_DEFAULT "https://find-dkc.pages.dev/report"' in config
     assert '#include "FirmwareConfig.h"' in reporter
-    # 缺省回落：CLOUD_REPORT_URL 未定义时用仓库内默认值，门槛只看 ENABLE_CLOUD_REPORT
     assert re.search(
         r"#ifndef\s+CLOUD_REPORT_URL\s*\n#define\s+CLOUD_REPORT_URL\s+CLOUD_REPORT_URL_DEFAULT",
         reporter,
     )
     assert "#if defined(ENABLE_CLOUD_REPORT) && defined(CLOUD_REPORT_URL)" not in reporter
     assert "mus4cloud::update();" in sketch
-    # 上报节奏：稳态 5 分钟一跳、开机首报成功前 1 分钟快重试
+    assert "#else  // 未启用：FirmwareConfig.h 未打开 ENABLE_CLOUD_REPORT 时退化为空操作" in reporter
+    # 上报节奏常量保留（dormant 代码，日后恢复用）
     assert "CLOUD_REPORT_INTERVAL_MS = 300000UL" in reporter
     assert "CLOUD_REPORT_RETRY_MS = 60000UL" in reporter
 
@@ -6142,6 +6116,11 @@ def test_pilot_sequence_guard_precedes_control_commit():
     assert guard < throttle < timestamp
 
 
+def test_pilot_parser_rejects_explicit_negative_sequence():
+    source = (PROJECT_ROOT / "libraries/mus4_command/src/CommandParser.cpp").read_text(encoding="utf-8")
+    assert source.count("if (parsedSeq < 0) return false;") == 2
+
+
 def test_pilot_stream_failsafe_stamps_last_frame_ms():
     """v1.10.15（#185）：dispatchCommandLine 每次成功解析 pilot T:S 帧都要刷新
     pilot_last_frame_ms 时间戳并对外导出——这是 FULL_AUTO 失效保护的唯一判据来源，
@@ -6265,7 +6244,7 @@ def test_control_mixer_park_branches_run_emergency_stop_fsm():
         PROJECT_ROOT / "libraries" / "mus4_safety" / "src" / "SafetyState.cpp"
     ).read_text(encoding="utf-8")
 
-    # 既有急停 FSM 语义保持：throttle>0 先置 15（EST_READY），500ms 后 -100
+    # 既有急停 FSM：任何非零油门（含倒车）先置 15（EST_READY），500ms 后 -100
     # （EST_BRAKING），再 1500ms 后 EST_DONE 归零；Park 解锁时由 park_change 复位。
     est_fn = re.search(
         r"void emergencyStop\(\)\s*\{(?P<body>.*?)\n\}",
@@ -6278,6 +6257,7 @@ def test_control_mixer_park_branches_run_emergency_stop_fsm():
     assert idxs == sorted(idxs), "15 → -100 → 0 序列必须按 FSM 状态顺序出现"
     assert "EMERGENCY_STOP_READY_DURATION" in est_fn
     assert "EMERGENCY_STOP_BRAKE_DURATION" in est_fn
+    assert "if (car_output.throttle != 0)" in est_fn
 
     # ControlMixer 引入急停头文件，且恰好三处调用（每模式 Park 分支一次）
     assert '#include "SafetyState.h"' in mixer_cpp

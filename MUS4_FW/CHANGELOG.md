@@ -1,5 +1,12 @@
 # CHANGELOG.md
 
+## 2026-11-30 v1.10.25
+
+- fix(calibration): NVS 写入成功后才提交运行中点（Issue #230）
+  - `libraries/mus4_control/src/JoystickCalibration.cpp`：`saveServoMid/saveMotorMid` 先在 Preferences 写值并检查返回字节数，成功后再更新运行中点；打开/写入失败保持原运行值。
+  - `tests/test_joystick_calibration.py`：新增两个保存函数的“putShort 先于运行赋值”顺序回归；修复前失败，修复后通过。
+  - 验证：校准相关 **26 passed**；固件全量 **489 passed, 1 skipped + 31 subtests**；隔离 Arduino CLI 1.6.0 + ESP32 3.3.12 核心真实编译通过，SHA-256 `dc232e0577321bdafb8b075543563f4043a70775b7db13607bca37bb73245c85`。BuildInfo 升至 v1.10.25。
+
 ## 2026-11-30 v1.10.24
 
 - safety(pilot): 显式负序号不再被当作无序号放行（Issue #228）

@@ -15,6 +15,7 @@
 #include <ctype.h>
 
 #include "BuildInfo.h"
+#include "CloudReporter.h"
 #include "Mus4Log.h"
 #include "RuntimeState.h"
 #include "WifiOta.h"
@@ -68,6 +69,14 @@ struct ReleaseInfo {
     String url;
     size_t size = 0;
     String digest; // "sha256:<hex>" 或空（为空时跳过摘要校验）
+};
+
+// 与云端上报共享 TLS 锁：查新/下载和心跳不得同时握手，否则双会话会把
+// 8BIT 池打穿并触发 TASK_WDT（Issue #222 实车复现）。
+class TlsLease {
+public:
+    TlsLease() { xSemaphoreTake(mus4cloud::sharedTlsMutex(), portMAX_DELAY); }
+    ~TlsLease() { xSemaphoreGive(mus4cloud::sharedTlsMutex()); }
 };
 
 // ── 状态（s_stateMutex 保护；volatile 标志除外）────────────────────────────
@@ -496,6 +505,7 @@ enum FetchOutcome {
     FETCH_OK = 0,
     FETCH_HTTP_ERROR,
     FETCH_PARSE_ERROR,
+    FETCH_LOW_HEAP,
 };
 
 bool heapGateOk()
@@ -523,6 +533,9 @@ void bumpBackoff()
 FetchOutcome fetchReleaseInfo(bool beta, ReleaseInfo& out, bool& foundAny, int* httpCodeOut)
 {
     foundAny = false;
+    TlsLease tlsLease;
+    // 必须在拿到共享锁后重新测堆：等待云端握手期间堆可能已被消耗/碎化。
+    if (!heapGateOk()) return FETCH_LOW_HEAP;
     // TLS 会话每次新建、用完即弃（v1.10.17 经验：不跨跳复用 keep-alive）
     WiFiClientSecure client;
     client.setInsecure();
@@ -598,8 +611,9 @@ void doCheck()
     ReleaseInfo info;
     bool foundAny = false;
     int httpCode = 0;
-    if (!heapGateOk()) {
-        s_lastCheckMs = millis();
+    FetchOutcome outcome = fetchReleaseInfo(beta, info, foundAny, &httpCode);
+    s_lastCheckMs = millis();
+    if (outcome == FETCH_LOW_HEAP) {
         bumpBackoff();
         stateLock();
         strlcpy(s_error, "low heap, will retry", sizeof(s_error));
@@ -608,8 +622,6 @@ void doCheck()
         stateUnlock();
         return;
     }
-    FetchOutcome outcome = fetchReleaseInfo(beta, info, foundAny, &httpCode);
-    s_lastCheckMs = millis();
     if (outcome != FETCH_OK) {
         bumpBackoff();
         String msg;
@@ -699,6 +711,7 @@ StageOutcome downloadAndStageImage(const ReleaseInfo& target)
     if (!Update.begin(total > 0 ? total : UPDATE_SIZE_UNKNOWN)) {
         errMsg = String("begin failed: ") + Update.errorString();
     } else {
+        TlsLease tlsLease;
         WiFiClientSecure client;
         client.setInsecure();
         HTTPClient http;

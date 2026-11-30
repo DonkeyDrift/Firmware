@@ -53,6 +53,18 @@
 #include "FirmwareConfig.h"
 #include "Mus4Log.h"
 
+namespace mus4cloud {
+static SemaphoreHandle_t s_sharedTlsMutex = nullptr;
+
+SemaphoreHandle_t sharedTlsMutex()
+{
+    if (s_sharedTlsMutex == nullptr) {
+        s_sharedTlsMutex = xSemaphoreCreateMutex();
+    }
+    return s_sharedTlsMutex;
+}
+}  // namespace mus4cloud
+
 // 引入编译期 URL。WirelessSecrets.h 是本机本地文件、不入库，
 // 参照 WifiStaConfig.cpp 的 __has_include 模式：提供时优先用它。
 #if defined(ENABLE_CLOUD_REPORT)
@@ -283,6 +295,13 @@ static void cloudReportTask(void* parameter)
     http.setConnectTimeout(CLOUD_REPORT_HTTP_TIMEOUT_MS);
     http.setTimeout(CLOUD_REPORT_HTTP_READ_TIMEOUT_MS);
 
+    // 云端上报与一键更新共享同一把 TLS 锁：任一时刻只允许一个模块做
+    // WiFiClientSecure 握手，避免双会话把 8BIT 池打穿（Issue #222）。
+    struct TlsLease {
+        TlsLease() { xSemaphoreTake(sharedTlsMutex(), portMAX_DELAY); }
+        ~TlsLease() { xSemaphoreGive(sharedTlsMutex()); }
+    };
+
     for (;;) {
         if (WiFi.status() != WL_CONNECTED) {
             vTaskDelay(pdMS_TO_TICKS(CLOUD_REPORT_WORKER_POLL_MS));
@@ -302,6 +321,7 @@ static void cloudReportTask(void* parameter)
         unsigned long interval = retryIntervalMs(now, everSucceeded, consecutiveFailures);
 
         if (!reportedOnce || ipChanged || (now - lastReportMs) >= interval) {
+            TlsLease tlsLease;
             ReportAttemptResult result = {};
             // 8BIT 池实测先于任何网络动作：冷态（纪元已释放/尚未建立）时
             // 门限不达标 → 本次零分配跳过，不给 DRAM 池加 48KB 冲击；

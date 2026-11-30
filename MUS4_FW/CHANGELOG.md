@@ -1,3 +1,10 @@
+## 2026-11-30 v1.10.24
+
+- fix(ota,cloud): 一键更新与云端上报共享 TLS 互斥体（Issue #222 续）——v1.10.23 实车手动查新稳定触发 TASK_WDT：两个模块同时做 WiFiClientSecure 握手，8BIT 池被双会话打穿
+  - `mus4_cloud/CloudReporter.h/.cpp`：新增 `sharedTlsMutex()`，云端每跳上报在锁内完成堆门限检查、握手、响应与 `client.stop()`；无论云端开关是否启用都提供锁。
+  - `mus4_update/FirmwareUpdater.cpp`：查新与资产下载同样在锁内执行，且查新在拿到锁后重新测堆；`library.properties` 增加 mus4_cloud 依赖。锁用完即释放，云端心跳最多等待一次查新/下载结束。
+  - 验证：定向 updater+cloud 31 项通过；编译经 CI；实车 OTA 后手动查新不再 TASK_WDT 为最终验收。
+
 ## 2026-11-30 v1.10.23
 
 - fix(ota): 查新堆门限改为与云端同款双档（Issue #222 续）——v1.10.22 只用宽松 40/34KB 在实车长跑碎片堆上硬握手，把 8BIT 池打到 min_heap8=184B、云端上报一起 -1；改为开机干净窗口(5min)用 40/34KB 抢首查、窗口后用严格 64/49KB 只在堆健康时握手，失败退避封顶 30min

@@ -676,6 +676,15 @@ void setup()
       keepDevModeOtaWindowActive(otaRuntime, wifiRuntime);
     #endif
 
+    setupRcPwmCapture();
+    setupActuatorOutput();
+
+    // Initialize Park State (Default Locked) before any sensor that may fail.
+    rc_data.park = PARK_LOCKED;
+    car_output.park = PARK_LOCKED;
+    emergencyStopState = EST_IDLE;
+    mus4LogLine("tui", "System Locked: Park Mode Active");
+
     g_i2cWorkingSpeed = I2C_SPEED;
     Wire.begin(SDA_PIN, SCL_PIN, g_i2cWorkingSpeed); // SDA = 21, SCL = 22
     delay(100);
@@ -683,9 +692,6 @@ void setup()
     setup_ina219();
     setup_mpu6050();
     delay(100);
-
-    setupRcPwmCapture();
-    setupActuatorOutput();
 
     FastLED.addLeds<LED_TYPE, LED_PIN, COLOR_ORDER>(leds, NUM_LEDS).setCorrection(TypicalLEDStrip);
     FastLED.setBrightness(BRIGHTNESS);
@@ -701,12 +707,6 @@ void setup()
 
     // Replace the previous direct color-setting method
     setLEDColor(CRGB::Blue); // Set the initial color with the new function
-
-    // Initialize Park State (Default Locked)
-    rc_data.park = PARK_LOCKED; 
-    car_output.park = PARK_LOCKED;
-    emergencyStopState = EST_IDLE;
-    mus4LogLine("tui", "System Locked: Park Mode Active");
 
     delay(1000);
     uiInitialized = false;

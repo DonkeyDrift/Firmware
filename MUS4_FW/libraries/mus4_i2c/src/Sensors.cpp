@@ -20,6 +20,9 @@ extern uint32_t g_i2cWorkingSpeed;
 extern uint8_t g_i2cScanAddresses[16];
 extern uint8_t g_i2cScanCount;
 
+static bool s_ina219Ready = false;
+static bool s_mpu6050Ready = false;
+
 void printLastI2CScanSummary()
 {
     mus4LogLine("i2c", "Last scan summary:");
@@ -38,6 +41,10 @@ void printLastI2CScanSummary()
 
 void read_ina219()
 {
+    if (!s_ina219Ready) {
+        ina219Data.valid = false;
+        return;
+    }
     // Read INA219 data
     float shuntvoltage = ina219.getShuntVoltage_mV();
     float busvoltage = ina219.getBusVoltage_V();
@@ -72,13 +79,13 @@ void setup_ina219()
         mus4LogLine("ina219", "ERROR Failed to find INA219 chip");
         mus4LogLine("ina219", "ERROR Please check I2C connection (SDA: GPIO 21, SCL: GPIO 22)");
         mus4LogLine("ina219", "ERROR Possible causes: address mismatch, wiring issue, power supply issue");
-        while (1)
-        {
-            delay(1000);
-            mus4LogLine("ina219", "ERROR Sensor not detected, waiting...");
-        }
+        s_ina219Ready = false;
+        ina219Data.valid = false;
+        mus4LogLine("ina219", "Continuing without current/voltage telemetry");
+        return;
     }
 
+    s_ina219Ready = true;
     mus4LogLine("ina219", "Sensor initialized successfully!");
 
     // Use default calibration (32V, 2A range)
@@ -92,6 +99,10 @@ void setup_ina219()
 
 void read_mpu6050()
 {
+    if (!s_mpu6050Ready) {
+        mpu6050Data.valid = false;
+        return;
+    }
     /* Get new sensor events with the readings */
     sensors_event_t a, g, temp;
     
@@ -246,28 +257,10 @@ void setup_mpu6050()
                           g_mpuCandidateAddress, g_mpuWhoAmIValue);
         }
 
-        unsigned long lastWaitLogMs = 0;
-        unsigned long lastRescanMs = millis();
-        while (1)
-        {
-            unsigned long now = millis();
-
-            if (now - lastWaitLogMs >= 1000UL)
-            {
-                lastWaitLogMs = now;
-                mus4LogLine("mpu6050", "ERROR Sensor not detected, waiting...");
-            }
-
-            if (now - lastRescanMs >= 5000UL)
-            {
-                lastRescanMs = now;
-                mus4LogLine("mpu6050", "ERROR Auto re-scan I2C bus (5s interval)...");
-                scanI2CBus();
-                printLastI2CScanSummary();
-            }
-
-            delay(50);
-        }
+        s_mpu6050Ready = false;
+        mpu6050Data.valid = false;
+        mus4LogLine("mpu6050", "Continuing without IMU; drift assist failsafe stays inactive");
+        return;
     }
 
     mus4LogLine("mpu6050", "Sensor initialized successfully!");
@@ -358,6 +351,7 @@ void setup_mpu6050()
         break;
     }
     mus4Logf("mpu6050", "Filter bandwidth set to: %s", bandwidthText);
+    s_mpu6050Ready = true;
     mus4LogLine("mpu6050", "Setup complete, ready for data acquisition");
 }
 

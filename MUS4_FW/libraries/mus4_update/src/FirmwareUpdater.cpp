@@ -574,6 +574,15 @@ FetchOutcome fetchReleaseInfo(bool beta, ReleaseInfo& out, bool& foundAny, int* 
     TlsLease tlsLease;
     // 必须在拿到共享锁后重新测堆：等待云端握手期间堆可能已被消耗/碎化。
     if (!heapGateOk()) return FETCH_LOW_HEAP;
+    // HTTPClient 的 connect timeout 不覆盖 lwIP getaddrinfo；单独解析并记录，
+    // 区分 DNS 失败与 TLS/HTTP 失败（Issue #222 实车诊断）。
+    IPAddress apiIp;
+    int dnsOk = WiFi.hostByName("api.github.com", apiIp);
+    mus4Logf("ota", "update dns=%d ip=%s", dnsOk, apiIp.toString().c_str());
+    if (!dnsOk) {
+        if (httpCodeOut != nullptr) *httpCodeOut = -2;
+        return FETCH_HTTP_ERROR;
+    }
     // TLS 会话每次新建、用完即弃（v1.10.17 经验：不跨跳复用 keep-alive）
     WiFiClientSecure client;
     client.setInsecure();
@@ -667,7 +676,9 @@ void doCheck()
         bumpBackoff();
         String msg;
         if (outcome == FETCH_HTTP_ERROR) {
-            if (httpCode == 403 || httpCode == 429) {
+            if (httpCode == -2) {
+                msg = "GitHub dns failed";
+            } else if (httpCode == 403 || httpCode == 429) {
                 msg = String("GitHub rate limited (") + httpCode + ")";
             } else {
                 msg = String("GitHub http ") + httpCode;

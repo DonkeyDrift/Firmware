@@ -1,3 +1,9 @@
+## 2026-11-30 v1.10.27
+
+- fix(ota): 一键更新 worker 降到 core1/priority0（Issue #222 续）——v1.10.26 JsonInput 后仍 TASK_WDT，阻塞时长约 30s 与 lwIP DNS 默认超时一致；`HTTPClient` connect timeout 不覆盖 `hostByName()` 的阻塞解析
+  - `libraries/mus4_update/src/FirmwareUpdater.cpp`：worker 从 core0/priority1 改为 core1/priority0，低于控制 loop(priority1)，DNS/TLS 忙等时 loop/idle 仍可调度；`tests/test_firmware_auto_update.py` 钉住调度参数。
+  - 验证：定向 227 项通过；编译经 CI；实车 OTA 后手动查新不再 TASK_WDT 为最终验收。
+
 ## 2026-11-30 v1.10.26
 
 - fix(ota): JSON 扫描避开 NetworkClientSecure::peek 忙等（Issue #222 根因修复）——v1.10.25 实车仍 TASK_WDT，查 core 3.3.12 源码确认 `NetworkClientSecure::peek()` 走 `Stream::timedRead()`，无 yield 地忙等 `read()`；JSON 扫描频繁 peek 会饿死 idle/loopTask

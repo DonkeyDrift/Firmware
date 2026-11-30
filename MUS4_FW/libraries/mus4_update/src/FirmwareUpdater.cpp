@@ -1045,8 +1045,11 @@ void updateFirmwareUpdater()
     if (s_taskStarted) return;
     if (WiFi.status() != WL_CONNECTED) return;
     if (WiFi.localIP() == IPAddress(0, 0, 0, 0)) return;
+    // GitHub DNS/TLS 可能阻塞约 30s（lwIP getaddrinfo 超时不受 HTTPClient
+    // connect timeout 控制）。放 core1/priority0，低于控制 loop(priority1)，
+    // 让 loop/idle 在 DNS 忙等期间仍能调度，避免 TASK_WDT（Issue #222）。
     if (xTaskCreatePinnedToCore(firmwareUpdateTask, "ota-update", kUpdateTaskStack,
-                                nullptr, 1, nullptr, 0) == pdPASS) {
+                                nullptr, 0, nullptr, 1) == pdPASS) {
         s_taskStarted = true;
         mus4Logf("ota", "auto update worker armed (repo=%s channel=%s)",
                  kUpdateRepo, updateChannelName());

@@ -1,5 +1,12 @@
 # CHANGELOG.md
 
+## 2026-11-30 v1.10.26
+
+- fix(calibration): 油门 Min/Max 限幅 NVS 成功后才提交运行值（Issue #232）
+  - `libraries/mus4_control/src/JoystickCalibration.cpp`：`saveThrottleMinDuty/saveThrottleMaxDuty` 写入并检查返回字节数后再更新运行限幅，失败保持原值。
+  - `tests/test_joystick_calibration.py`：持久化顺序回归扩展到四个保存函数；修复前失败，修复后通过。
+  - 验证：校准相关 **26 passed**；固件全量 **489 passed, 1 skipped + 31 subtests**；隔离 Arduino CLI 1.6.0 + ESP32 3.3.12 核心真实编译通过，SHA-256 `76b170e61967e515b4ab6c987572b8c347beb013a1fce09da8ed9cd03fc51c36`。BuildInfo 升至 v1.10.26。
+
 ## 2026-11-30 v1.10.25
 
 - fix(calibration): NVS 写入成功后才提交运行中点（Issue #230）

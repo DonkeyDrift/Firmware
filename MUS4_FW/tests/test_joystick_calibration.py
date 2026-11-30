@@ -283,6 +283,20 @@ class TestMotorMidSafety(unittest.TestCase):
         self.assertIn("joystick_cal.throttle_max_duty <= duty", body)
 
 
+class TestCalibrationPersistence(unittest.TestCase):
+    def test_runtime_mid_changes_only_after_nvs_write(self):
+        source = JOYSTICK_CAL_CPP.read_text(encoding="utf-8")
+        for signature, variable in (
+            ("bool saveServoMid(int16_t duty)", "servo_mid_v"),
+            ("bool saveMotorMid(int16_t duty)", "motor_mid_v"),
+        ):
+            match = re.search(rf"{re.escape(signature)}\s*\{{(.*?)^\}}",
+                              source, re.DOTALL | re.MULTILINE)
+            self.assertIsNotNone(match)
+            body = match.group(1)
+            self.assertLess(body.index("prefs().putShort("), body.index(f"{variable} = duty;"))
+
+
 class TestPersistedThrottleLimitLoading(unittest.TestCase):
     """#196：持久化油门限幅（Min T / Max T）开机加载回归。
 

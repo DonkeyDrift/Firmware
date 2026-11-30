@@ -42,6 +42,10 @@ def test_updater_stages_with_seed_semantics_and_pending_flag():
     assert "kHeapMaxBlockFloorStrict = 49 * 1024" in source
     assert "kEarlyWindowMs" in source
     assert "const bool strict = millis() >= kEarlyWindowMs" in source
+    # 云端上报与一键更新共享 TLS 锁，禁止双握手并发打穿 8BIT 池（Issue #222）
+    assert '#include "CloudReporter.h"' in source
+    assert "mus4cloud::sharedTlsMutex()" in source
+    assert source.count("TlsLease tlsLease;") >= 2
     # 版本比较容忍 v 前缀；Beta 渠道按 semver 取最新 prerelease
     assert "semverGreater(" in source
     assert "prerelease" in source

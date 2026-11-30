@@ -1,3 +1,9 @@
+## 2026-11-30 v1.10.23
+
+- fix(ota): 查新堆门限改为与云端同款双档（Issue #222 续）——v1.10.22 只用宽松 40/34KB 在实车长跑碎片堆上硬握手，把 8BIT 池打到 min_heap8=184B、云端上报一起 -1；改为开机干净窗口(5min)用 40/34KB 抢首查、窗口后用严格 64/49KB 只在堆健康时握手，失败退避封顶 30min
+  - `libraries/mus4_update/src/FirmwareUpdater.cpp`：`heapGateOk()` 按 `millis()<kEarlyWindowMs` 选档；`kBackoffCapMs` 30min；`tests/test_firmware_auto_update.py` 钉住双档常量与窗口语义。
+  - 实车：v1.10.22 OTA 刷入验证暴露碎片堆硬握手问题；v1.10.23 修复后待再次 OTA 验证首查窗口内成功查新、窗口外不硬试。
+
 ## 2026-11-30 v1.10.22
 
 - fix(ota): 一键更新低堆门限对齐实车画像（Issue #222）——TLS 查新门限从严格 free8≥64KB/max_blk≥40KB 放宽为 free8≥40KB/max_blk≥34KB，与 CloudReporter 早期窗口同款；修复实车长跑后 free8 稳定在 42–47KB 时每轮查新被零分配跳过、顶栏更新按钮永不出现的问题

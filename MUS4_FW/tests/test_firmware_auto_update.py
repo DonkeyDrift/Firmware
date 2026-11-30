@@ -36,8 +36,12 @@ def test_updater_stages_with_seed_semantics_and_pending_flag():
     # （free8≈42–47KB、max_blk≈40.9KB），严格 64KB 会把唯一查新窗口关死
     assert "heap_caps_get_free_size(MALLOC_CAP_8BIT)" in source
     assert "heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)" in source
-    assert "kHeapFreeFloor = 40 * 1024" in source
-    assert "kHeapMaxBlockFloor = 34 * 1024" in source
+    assert "kHeapFreeFloorBoot = 40 * 1024" in source
+    assert "kHeapMaxBlockFloorBoot = 34 * 1024" in source
+    assert "kHeapFreeFloorStrict = 64 * 1024" in source
+    assert "kHeapMaxBlockFloorStrict = 49 * 1024" in source
+    assert "kEarlyWindowMs" in source
+    assert "const bool strict = millis() >= kEarlyWindowMs" in source
     # 版本比较容忍 v 前缀；Beta 渠道按 semver 取最新 prerelease
     assert "semverGreater(" in source
     assert "prerelease" in source

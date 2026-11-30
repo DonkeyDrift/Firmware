@@ -284,11 +284,13 @@ class TestMotorMidSafety(unittest.TestCase):
 
 
 class TestCalibrationPersistence(unittest.TestCase):
-    def test_runtime_mid_changes_only_after_nvs_write(self):
+    def test_runtime_values_change_only_after_nvs_write(self):
         source = JOYSTICK_CAL_CPP.read_text(encoding="utf-8")
         for signature, variable in (
             ("bool saveServoMid(int16_t duty)", "servo_mid_v"),
             ("bool saveMotorMid(int16_t duty)", "motor_mid_v"),
+            ("bool saveThrottleMinDuty(int16_t duty)", "joystick_cal.throttle_min_duty"),
+            ("bool saveThrottleMaxDuty(int16_t duty)", "joystick_cal.throttle_max_duty"),
         ):
             match = re.search(rf"{re.escape(signature)}\s*\{{(.*?)^\}}",
                               source, re.DOTALL | re.MULTILINE)

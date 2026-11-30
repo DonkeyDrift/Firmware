@@ -588,15 +588,18 @@ bool saveThrottleMinDuty(int16_t duty)
         return false;
     }
 
-    joystick_cal.throttle_min_duty = duty;
-
     if (!prefs().begin(MUS4_PREF_NAMESPACE, false)) {
         mus4LogLine("cal", "throttle_min_duty save: prefs open failed");
         return false;
     }
 
-    prefs().putShort(MUS4_PREF_THROTTLE_OUT_MIN_KEY, duty);
+    size_t written = prefs().putShort(MUS4_PREF_THROTTLE_OUT_MIN_KEY, duty);
     prefs().end();
+    if (written == 0) {
+        mus4LogLine("cal", "throttle_min_duty save: nvs write failed");
+        return false;
+    }
+    joystick_cal.throttle_min_duty = duty;
 
     mus4Logf("cal", "throttle_min_duty saved: %d", duty);
     return true;
@@ -610,15 +613,18 @@ bool saveThrottleMaxDuty(int16_t duty)
         return false;
     }
 
-    joystick_cal.throttle_max_duty = duty;
-
     if (!prefs().begin(MUS4_PREF_NAMESPACE, false)) {
         mus4LogLine("cal", "throttle_max_duty save: prefs open failed");
         return false;
     }
 
-    prefs().putShort(MUS4_PREF_THROTTLE_OUT_MAX_KEY, duty);
+    size_t written = prefs().putShort(MUS4_PREF_THROTTLE_OUT_MAX_KEY, duty);
     prefs().end();
+    if (written == 0) {
+        mus4LogLine("cal", "throttle_max_duty save: nvs write failed");
+        return false;
+    }
+    joystick_cal.throttle_max_duty = duty;
 
     mus4Logf("cal", "throttle_max_duty saved: %d", duty);
     return true;

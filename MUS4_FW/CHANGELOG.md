@@ -1,3 +1,9 @@
+## 2026-11-30 v1.10.25
+
+- fix(ota): 查新 HTTPS 超时压到看门狗以下（Issue #222 续）——v1.10.24 共享 TLS 锁后仍复现 TASK_WDT，确认根因是 GitHub 握手/读取阻塞 core0 超过 loopTask 5s 看门狗；connect 10s→3s、read 15s→5s，GET 前后主动 yield，失败即退避下次再试
+  - `libraries/mus4_update/src/FirmwareUpdater.cpp`：`kConnectTimeoutMs=3000`、`kReadTimeoutMs=5000`；`tests/test_firmware_auto_update.py` 钉住超时值。
+  - 验证：定向 updater+cloud 227 项通过；编译经 CI；实车 OTA 后手动查新不再 TASK_WDT 为最终验收。
+
 ## 2026-11-30 v1.10.24
 
 - fix(ota,cloud): 一键更新与云端上报共享 TLS 互斥体（Issue #222 续）——v1.10.23 实车手动查新稳定触发 TASK_WDT：两个模块同时做 WiFiClientSecure 握手，8BIT 池被双会话打穿

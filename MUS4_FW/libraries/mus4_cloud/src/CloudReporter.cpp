@@ -55,6 +55,9 @@
 
 namespace mus4cloud {
 static SemaphoreHandle_t s_sharedTlsMutex = nullptr;
+static portMUX_TYPE s_tlsJobMux = portMUX_INITIALIZER_UNLOCKED;
+static TlsJob s_pendingTlsJob = nullptr;
+static volatile bool s_tlsJobPending = false;
 
 SemaphoreHandle_t sharedTlsMutex()
 {
@@ -62,6 +65,28 @@ SemaphoreHandle_t sharedTlsMutex()
         s_sharedTlsMutex = xSemaphoreCreateMutex();
     }
     return s_sharedTlsMutex;
+}
+
+void requestTlsJob(TlsJob job)
+{
+    if (job == nullptr) return;
+    portENTER_CRITICAL(&s_tlsJobMux);
+    s_pendingTlsJob = job;
+    s_tlsJobPending = true;
+    portEXIT_CRITICAL(&s_tlsJobMux);
+}
+
+static TlsJob takeTlsJob()
+{
+    TlsJob job = nullptr;
+    portENTER_CRITICAL(&s_tlsJobMux);
+    if (s_tlsJobPending) {
+        job = s_pendingTlsJob;
+        s_pendingTlsJob = nullptr;
+        s_tlsJobPending = false;
+    }
+    portEXIT_CRITICAL(&s_tlsJobMux);
+    return job;
 }
 }  // namespace mus4cloud
 
@@ -313,6 +338,14 @@ static void cloudReportTask(void* parameter)
             continue;
         }
 
+        // 一键更新查新/下载作为临时 TLS job 在本 worker 线程执行，复用现有
+        // 8KB 任务栈，避免额外 worker 栈把 8BIT 池压到 TLS 握手峰值以下。
+        TlsJob job = takeTlsJob();
+        if (job != nullptr) {
+            job();
+            continue;
+        }
+
         unsigned long now = millis();
         // 每次重读 localIP，避免网页上留着旧地址；重试节奏统一由
         // retryIntervalMs 推导：早期窗口 15s 积极重试 → 成功后 5 分钟稳态 →
@@ -509,6 +542,10 @@ void update() {}
 bool isConfigured()
 {
     return false;
+}
+
+void requestTlsJob(TlsJob)
+{
 }
 
 }  // namespace mus4cloud

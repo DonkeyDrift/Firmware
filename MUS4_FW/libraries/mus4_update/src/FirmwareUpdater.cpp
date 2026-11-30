@@ -97,6 +97,7 @@ bool s_taskStarted = false;
 // 原子标志（无锁写、单消费者读）
 volatile bool s_forceCheck = false;
 volatile bool s_abortRequested = false;
+volatile bool s_jobQueued = false; // 已提交给云端 TLS worker，防止重复排队
 
 // 下载目标（仅 worker 任务读写；noteManualOverride 经互斥锁清 g_hasTarget）
 ReleaseInfo g_target;
@@ -924,36 +925,47 @@ StageOutcome downloadAndStageImage(const ReleaseInfo& target)
     return outcome;
 }
 
+bool updateDue()
+{
+    unsigned long now = millis();
+    if (s_forceCheck) {
+        s_forceCheck = false;
+        return true;
+    }
+    if (s_lastCheckMs == 0) return now >= kFirstCheckDelayMs;
+    unsigned long interval = s_backoffMs > 0 ? s_backoffMs : kCheckIntervalMs;
+    return (now - s_lastCheckMs) >= interval;
+}
+
+void runUpdateJobOnce()
+{
+    if (s_abortRequested) s_abortRequested = false;
+    doCheck();
+    if (g_hasTarget && currentState() == UPD_AVAILABLE) {
+        StageOutcome outcome = downloadAndStageImage(g_target);
+        if (outcome == STAGE_FAILED) {
+            // 失败退避后重查重下；AVAILABLE 状态保留，用户也可手动「立即检查」
+            s_lastCheckMs = millis();
+            bumpBackoff();
+            setState(UPD_AVAILABLE);
+        }
+    }
+}
+
+// 仅在云端未启用时使用的回退 worker；正常固件 ENABLE_CLOUD_REPORT 开启，
+// 查新/下载交给云端 TLS worker，避免额外 8KB 任务栈压垮 TLS 堆。
 void firmwareUpdateTask(void*)
 {
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(kTaskPollMs));
         if (WiFi.status() != WL_CONNECTED) continue;
-
-        // 手动让位标志消费：noteManualOverride() 置位时 g_hasTarget 已被清空，
-        // 这里消费掉标志，避免下次下载在第一块就被残留标志误中止。
-        if (s_abortRequested) s_abortRequested = false;
-
-        unsigned long now = millis();
-        bool due;
-        if (s_forceCheck) {
-            s_forceCheck = false;
-            due = true;
-        } else if (s_lastCheckMs == 0) {
-            due = now >= kFirstCheckDelayMs;
-        } else {
-            unsigned long interval = s_backoffMs > 0 ? s_backoffMs : kCheckIntervalMs;
-            due = (now - s_lastCheckMs) >= interval;
+        if (updateDue()) {
+            runUpdateJobOnce();
+            continue;
         }
-        if (due) {
-            doCheck();
-            continue; // 检查后下一拍再评估下载
-        }
-
         if (g_hasTarget && currentState() == UPD_AVAILABLE) {
             StageOutcome outcome = downloadAndStageImage(g_target);
             if (outcome == STAGE_FAILED) {
-                // 失败退避后重查重下；AVAILABLE 状态保留，用户也可手动「立即检查」
                 s_lastCheckMs = millis();
                 bumpBackoff();
                 setState(UPD_AVAILABLE);
@@ -965,6 +977,12 @@ void firmwareUpdateTask(void*)
 }  // namespace
 
 // ── 公开 API ────────────────────────────────────────────────────────────────
+
+void runFirmwareUpdateJob()
+{
+    runUpdateJobOnce();
+    s_jobQueued = false;
+}
 
 void loadUpdateChannelPreference()
 {
@@ -1053,19 +1071,31 @@ bool applyStagedFirmwareInstall()
 
 void updateFirmwareUpdater()
 {
-    if (s_taskStarted) return;
     if (WiFi.status() != WL_CONNECTED) return;
     if (WiFi.localIP() == IPAddress(0, 0, 0, 0)) return;
-    // GitHub DNS/TLS 可能阻塞约 30s（lwIP getaddrinfo 超时不受 HTTPClient
-    // connect timeout 控制）。放 core1/priority0，低于控制 loop(priority1)，
-    // 让 loop/idle 在 DNS 忙等期间仍能调度，避免 TASK_WDT（Issue #222）。
+
+    if (mus4cloud::isConfigured()) {
+        // 正常路径：复用云端 TLS worker 的 8KB 任务栈。独立 update worker 的
+        // 8KB 栈会把 8BIT 池从 ~49.7KB 压到 ~41.7KB，低于 TLS 握手峰值，
+        // 导致 DNS 成功但握手必败（Issue #222 实车取证）。
+        if (s_jobQueued) return;
+        if (updateDue()) {
+            s_jobQueued = true;
+            mus4cloud::requestTlsJob(runFirmwareUpdateJob);
+            mus4Logf("ota", "update job queued (repo=%s channel=%s)",
+                     kUpdateRepo, updateChannelName());
+        }
+        return;
+    }
+
+    // 云端未启用时的回退路径：独立 worker（core1/priority0，低于控制 loop）。
+    if (s_taskStarted) return;
     if (xTaskCreatePinnedToCore(firmwareUpdateTask, "ota-update", kUpdateTaskStack,
                                 nullptr, 0, nullptr, 1) == pdPASS) {
         s_taskStarted = true;
         mus4Logf("ota", "auto update worker armed (repo=%s channel=%s)",
                  kUpdateRepo, updateChannelName());
     } else {
-        // 低堆回退：本轮放弃，主循环下轮再试
         mus4LogLine("ota", "auto update worker create failed, will retry");
     }
 }

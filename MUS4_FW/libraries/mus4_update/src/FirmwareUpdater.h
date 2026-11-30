@@ -72,8 +72,13 @@ bool hasStagedFirmwareUpdate();
 /// 返回 true 表示已切槽，调用方应 ACK 后重启设备。
 bool applyStagedFirmwareInstall();
 
-/// 主循环每轮调用：STA 就绪后惰性创建唯一后台 worker（未启用时为空操作）。
+/// 主循环每轮调用：STA 就绪后把到期的查新/下载 job 提交给云端 TLS worker；
+/// 云端未启用时才回退到独立 worker（未启用本库时为空操作）。
 void updateFirmwareUpdater();
+
+/// 交给云端 TLS worker 的一次性查新/下载 job（复用其任务栈，避免额外 8KB
+/// worker 把 8BIT 池压到 TLS 握手峰值以下）。
+void runFirmwareUpdateJob();
 
 /// 开机调用（setup 早期）：NVS upd_pending 置位且对面槽镜像有效时，切换启动
 /// 标志并清除标志。返回 true 表示必须重启以进入暂存镜像（断电重启的自动安装）。
@@ -98,6 +103,7 @@ inline void requestFirmwareUpdateCheck() {}
 inline bool hasStagedFirmwareUpdate() { return false; }
 inline bool applyStagedFirmwareInstall() { return false; }
 inline void updateFirmwareUpdater() {}
+inline void runFirmwareUpdateJob() {}
 inline bool consumePendingBootInstall() { return false; }
 inline void noteManualOverride() {}
 

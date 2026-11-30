@@ -1,3 +1,9 @@
+## 2026-11-30 v1.10.28
+
+- diag(ota): 查新增加 DNS 解析日志与独立错误码（Issue #222 续）——v1.10.27 已不再 TASK_WDT，但 `GitHub http -1` 无法区分 DNS 与 TLS；显式 `WiFi.hostByName("api.github.com")` 并记录结果，DNS 失败返回 `GitHub dns failed`
+  - `libraries/mus4_update/src/FirmwareUpdater.cpp`：查新在共享 TLS 锁内先解析 DNS 并日志 `update dns=N ip=...`；错误码 -2 区分 DNS 失败。
+  - 验证：定向测试通过；编译经 CI；实车 OTA 后按日志判定是车端 DNS 还是 TLS/网络问题。
+
 ## 2026-11-30 v1.10.27
 
 - fix(ota): 一键更新 worker 降到 core1/priority0（Issue #222 续）——v1.10.26 JsonInput 后仍 TASK_WDT，阻塞时长约 30s 与 lwIP DNS 默认超时一致；`HTTPClient` connect timeout 不覆盖 `hostByName()` 的阻塞解析

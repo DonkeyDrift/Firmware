@@ -19,7 +19,12 @@
 // #define ENABLE_SERIAL2_ECHO_TO_SERIAL0  // 调试：Serial2 收到的所有数据透传到 Serial0（hex dump 格式）
 // #define ENABLE_BOOT_STEERING_SELF_TEST
 #define ENABLE_AUTH_SERVICE  // 启用基于 eFuse 芯片 ID 的身份识别服务（CMD:READ_HW_ID 等）
-#define ENABLE_CLOUD_REPORT  // 「找小车」云端上报开关：连上 Wi-Fi 后上报局域网 IP 到 Cloudflare Pages（find-dkc），供网页查找 Donkey Car（去 token 公开查询）
+// 云端上报开关（2026-11-30 停用）：默认上报地址 find-dkc.pages.dev 的域名
+// 在 Cloudflare 权威 DNS 上仅剩 SOA、无 A/AAAA 记录，全网不可解析，设备持续
+// POST /report -> -1 重试。用户确认「找 Donkey Car」功能不再需要，关闭开关后
+// CloudReporter.cpp 走 #else 空操作分支，不再发起 HTTPS。保留 mus4_cloud 库与
+// 默认地址 dormant，日后服务恢复直接取消注释即可。
+// #define ENABLE_CLOUD_REPORT
 #define ENABLE_FIRMWARE_AUTO_UPDATE  // 一键固件更新：后台查 GitHub Releases 新版本、自动下载暂存（补种到对面 OTA 槽位），Web Console 顶栏一键重启安装；发布约定见 scripts/publish_release.py（Tony=prerelease/Beta，main=stable）
 
 // 固件更新的 GitHub 仓库（owner/name）。Release 约定：tag vX.Y.Z 与 BuildInfo.h

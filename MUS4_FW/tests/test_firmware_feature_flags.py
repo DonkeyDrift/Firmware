@@ -298,6 +298,7 @@ def test_firmware_version_is_current_and_changelog_is_ordered():
     assert '#define MUS4_FIRMWARE_VERSION "v1.10.23"' in build_info
     assert "v1.10.22" in changelog
     assert "v1.10.21" in changelog
+    assert "v1.10.20" in changelog
     assert "v1.10.19" in changelog
     assert "v1.10.18" in changelog
     assert "v1.10.17" in changelog
@@ -6221,7 +6222,7 @@ def test_control_mixer_park_branches_run_emergency_stop_fsm():
         PROJECT_ROOT / "libraries" / "mus4_safety" / "src" / "SafetyState.cpp"
     ).read_text(encoding="utf-8")
 
-    # 既有急停 FSM 语义保持：throttle>0 先置 15（EST_READY），500ms 后 -100
+    # 既有急停 FSM：任何非零油门（含倒车）先置 15（EST_READY），500ms 后 -100
     # （EST_BRAKING），再 1500ms 后 EST_DONE 归零；Park 解锁时由 park_change 复位。
     est_fn = re.search(
         r"void emergencyStop\(\)\s*\{(?P<body>.*?)\n\}",
@@ -6234,6 +6235,7 @@ def test_control_mixer_park_branches_run_emergency_stop_fsm():
     assert idxs == sorted(idxs), "15 → -100 → 0 序列必须按 FSM 状态顺序出现"
     assert "EMERGENCY_STOP_READY_DURATION" in est_fn
     assert "EMERGENCY_STOP_BRAKE_DURATION" in est_fn
+    assert "if (car_output.throttle != 0)" in est_fn
 
     # ControlMixer 引入急停头文件，且恰好三处调用（每模式 Park 分支一次）
     assert '#include "SafetyState.h"' in mixer_cpp

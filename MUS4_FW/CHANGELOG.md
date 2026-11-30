@@ -9,6 +9,13 @@
   - `tests/test_sensor_boot_safety.py`：新增启动顺序、中立 PWM 立即写入、传感器失败不无限阻塞三类回归；修复前 3 failed，修复后通过。
   - 验证：传感器启动安全定向 **3 passed**。BuildInfo 升至 v1.10.23。
 
+## 2026-11-29 v1.10.22
+
+- safety(park): 倒车锁定 Park 也执行完整紧急制动 FSM（Issue #218）
+  - `libraries/mus4_safety/src/SafetyState.cpp`：EST_IDLE 的进入条件由 `throttle > 0` 改为 `throttle != 0`，负油门不再直接跳到 EST_DONE，统一执行 15 → -100 → 0。
+  - `tests/test_firmware_feature_flags.py`：急停契约断言改为任何非零油门均进入 FSM；修复前倒车条件回归失败，修复后通过。
+  - 验证：Park/急停定向 **1 passed**；固件全量 **479 passed, 1 skipped + 31 subtests**；隔离 Arduino CLI 1.6.0 + ESP32 3.3.12 核心真实编译通过，SHA-256 `fcb40d92b4dcb5f96761ae71c5bda4c12c51d7dfb1f77bc2c92201e50cb5f8e6`。BuildInfo 升至 v1.10.22。
+
 ## 2026-11-29 v1.10.21
 
 - safety(pilot): 重复/乱序序号不再刷新存活时间（Issue #217）

@@ -45,10 +45,13 @@ const uint32_t kUpdateTaskStack = 8192;                   // 与 cloud-report �
 const unsigned long kBackoffStepMs = 60UL * 1000UL;       // 检查/下载失败退避步长
 const unsigned long kBackoffCapMs = 300UL * 1000UL;       // 退避封顶
 
-// TLS 堆门限（CloudReporter v1.10.17 经验的保守单门限）：握手峰值 ~48.8KB，
-// 不达标时本轮零分配跳过，避免给 DRAM 池加冲击。
-const size_t kHeapFreeFloor = 64 * 1024;
-const size_t kHeapMaxBlockFloor = 40 * 1024;
+// TLS 堆门限（Issue #222）：对齐 CloudReporter 早期窗口双门限 free8≥40KB 且
+// max_blk≥34KB（双 16.4KB TLS 缓冲 + 瞬态余量）。v1.10.18 初版沿用严格
+// 64KB/40KB 门限，实车长跑后 free8 稳定在 42–47KB（max_blk≈40.9KB），
+// 每轮查新都被零分配跳过，顶栏更新按钮永不出现——与云端 v1.10.17 早期
+// 门限关死唯一窗口同源。不达标时本轮零分配跳过，避免给 DRAM 池加冲击。
+const size_t kHeapFreeFloor = 40 * 1024;
+const size_t kHeapMaxBlockFloor = 34 * 1024;
 
 // OTA 分区状态：esp_ota_get_state_partition 的取值里仅这两个视为无效
 //（与 WifiOta.cpp cleanupInvalidOtaPartition 的判定一致）。

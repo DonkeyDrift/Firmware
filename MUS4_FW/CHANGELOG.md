@@ -1,3 +1,9 @@
+## 2026-12-01 v1.10.30
+
+- diag(ota): 增加一次性 TCP 443/80 连通性探测（Issue #222 续）——v1.10.29 复用云端 worker 后 Web/WDT 恢复正常、worker 栈高水位 3.8KB，但 TLS 仍失败；DNS 已确认成功，需区分路由器禁止出站与 TLS/堆问题
+  - `libraries/mus4_update/src/FirmwareUpdater.cpp`：首次查新记录 `update tcp443=N tcp80=N`，完成后立即关闭探测连接。
+  - 验证：定向测试通过；编译经 CI；实车 OTA 后按 TCP 探测结果判定网络阻塞或 TLS 问题。
+
 ## 2026-12-01 v1.10.29
 
 - fix(ota,cloud): 一键更新复用云端 TLS worker（Issue #222 根因修复）——v1.10.28 取证 `update dns=1` 但 TLS 必败：独立 update worker 的 8KB 任务栈把 8BIT 池从 ~49.7KB 压到 ~41.7KB，低于 TLS 握手峰值 ~48.8KB

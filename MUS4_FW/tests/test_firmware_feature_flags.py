@@ -1096,10 +1096,12 @@ def test_firmware_config_centralizes_core_compile_time_defaults():
 
 
 def test_cloud_report_url_has_in_repo_default_not_only_gitignored_secret():
-    """「找小车」上报地址必须有仓库内默认值（v1.8.77 教训）。
+    """「找小车」上报地址保留仓库内默认值；开关已停用（2026-11-30）。
 
-    干净 worktree / 新 clone 里没有 gitignore 的 WirelessSecrets.h；若上报地址只来自
-    该文件，整块上报代码会被静默编译掉——车明明在线，find-dkc 网页却查不到（用户反馈）。
+    域名 find-dkc.pages.dev 的权威 DNS 已无记录，用户确认功能不要了；开关关闭后
+    CloudReporter.cpp 走 #else 空操作。保留库与默认地址 dormant，日后恢复服务
+    直接取消注释即可；v1.8.77 的教训（地址只放 gitignore 导致整块被编译掉）仍
+    要求默认地址在仓库内。
     """
     config = (
         PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "FirmwareConfig.h"
@@ -1109,17 +1111,20 @@ def test_cloud_report_url_has_in_repo_default_not_only_gitignored_secret():
     ).read_text(encoding="utf-8")
     sketch = MUS4_SKETCH.read_text(encoding="utf-8")
 
-    assert '#define ENABLE_CLOUD_REPORT' in config
+    # 开关已注释（dormant），不再发起 HTTPS 上报
+    assert re.search(r"^\s*//\s*#define ENABLE_CLOUD_REPORT", config, re.MULTILINE)
+    assert not re.search(r"^\s*#define ENABLE_CLOUD_REPORT", config, re.MULTILINE)
+    # 默认地址与库代码保留（日后恢复服务用）
     assert '#define CLOUD_REPORT_URL_DEFAULT "https://find-dkc.pages.dev/report"' in config
     assert '#include "FirmwareConfig.h"' in reporter
-    # 缺省回落：CLOUD_REPORT_URL 未定义时用仓库内默认值，门槛只看 ENABLE_CLOUD_REPORT
     assert re.search(
         r"#ifndef\s+CLOUD_REPORT_URL\s*\n#define\s+CLOUD_REPORT_URL\s+CLOUD_REPORT_URL_DEFAULT",
         reporter,
     )
     assert "#if defined(ENABLE_CLOUD_REPORT) && defined(CLOUD_REPORT_URL)" not in reporter
     assert "mus4cloud::update();" in sketch
-    # 上报节奏：稳态 5 分钟一跳、开机首报成功前 1 分钟快重试
+    assert "#else  // 未启用：FirmwareConfig.h 未打开 ENABLE_CLOUD_REPORT 时退化为空操作" in reporter
+    # 上报节奏常量保留（dormant 代码，日后恢复用）
     assert "CLOUD_REPORT_INTERVAL_MS = 300000UL" in reporter
     assert "CLOUD_REPORT_RETRY_MS = 60000UL" in reporter
 

@@ -295,7 +295,17 @@ def test_firmware_version_is_current_and_changelog_is_ordered():
     build_info = BUILD_INFO.read_text(encoding="utf-8")
     changelog = CHANGELOG.read_text(encoding="utf-8")
 
-    assert '#define MUS4_FIRMWARE_VERSION "v1.10.21"' in build_info
+    assert '#define MUS4_FIRMWARE_VERSION "v1.10.25"' in build_info
+    assert "v1.10.21" in changelog
+    assert "v1.10.22" in changelog
+    assert "v1.10.21" in changelog
+    assert "v1.10.23" in changelog
+    assert "v1.10.22" in changelog
+    assert "v1.10.21" in changelog
+    assert "v1.10.24" in changelog
+    assert "v1.10.23" in changelog
+    assert "v1.10.22" in changelog
+    assert "v1.10.21" in changelog
     assert "v1.10.20" in changelog
     assert "v1.10.19" in changelog
     assert "v1.10.18" in changelog

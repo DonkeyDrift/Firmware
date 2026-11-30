@@ -28,4 +28,9 @@ void update();
 /// 是否已启用云端上报（编译期开关）。
 bool isConfigured();
 
+/// 全固件共享的 TLS 互斥体：云端上报与一键更新查新/下载必须串行，
+/// 避免两个 WiFiClientSecure 同时握手把 8BIT 池打穿（Issue #222）。
+/// 无论 ENABLE_CLOUD_REPORT 是否开启都可用。
+SemaphoreHandle_t sharedTlsMutex();
+
 }  // namespace mus4cloud

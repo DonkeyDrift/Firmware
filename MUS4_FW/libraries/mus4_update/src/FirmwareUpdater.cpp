@@ -15,6 +15,7 @@
 #include <ctype.h>
 
 #include "BuildInfo.h"
+#include "CloudReporter.h"
 #include "Mus4Log.h"
 #include "RuntimeState.h"
 #include "WifiOta.h"
@@ -37,18 +38,29 @@ const unsigned long kFirstCheckDelayMs = 60UL * 1000UL;   // 联网后首查延�
 const unsigned long kTaskPollMs = 1000;                   // worker 空闲轮询节奏
 const unsigned long kStallTimeoutMs = 30UL * 1000UL;      // 下载流空闲兜底
 const unsigned long kOverrideWaitMs = 2000;               // 手动覆盖时等待后台中止的上限
-const int kConnectTimeoutMs = 10000;
-const int kReadTimeoutMs = 15000;
+// GitHub 握手/读取必须短于 loopTask 看门狗（5s）：v1.10.24 实车用
+// 10s/15s 超时，网络稍慢就把 core0 阻塞到 TASK_WDT。3s/5s 失败即退避，
+// 下次再试，绝不长时间占住 WiFi/LWIP 所在核。
+const int kConnectTimeoutMs = 3000;
+const int kReadTimeoutMs = 5000;
 const int kMaxApiCandidates = 64;                         // releases 数组扫描上限（per_page=10 足够）
 const size_t kChunkSize = 1024;                           // 下载块大小（堆上缓冲）
 const uint32_t kUpdateTaskStack = 8192;                   // 与 cloud-report 同级（TLS 握手 ~48KB 堆峰值）
 const unsigned long kBackoffStepMs = 60UL * 1000UL;       // 检查/下载失败退避步长
-const unsigned long kBackoffCapMs = 300UL * 1000UL;       // 退避封顶
+const unsigned long kBackoffCapMs = 1800UL * 1000UL;      // 退避封顶 30min：TLS 失败会把
+                                                          // 8BIT 池打到见底，必须留足恢复时间
+const unsigned long kEarlyWindowMs = 5UL * 60UL * 1000UL; // 开机干净窗口（与 CloudReporter 同款）
 
-// TLS 堆门限（CloudReporter v1.10.17 经验的保守单门限）：握手峰值 ~48.8KB，
-// 不达标时本轮零分配跳过，避免给 DRAM 池加冲击。
-const size_t kHeapFreeFloor = 64 * 1024;
-const size_t kHeapMaxBlockFloor = 40 * 1024;
+// TLS 堆门限（Issue #222，v1.10.23）：与 CloudReporter 完全同款的双档语义。
+//   - 开机干净窗口（5min 内）用宽松档 free8≥40KB/max_blk≥34KB（实测开机画像
+//     free8≈42–48KB，正好覆盖；worker 首查延迟 60s 就在该窗口内）；
+//   - 窗口之后用严格档 free8≥64KB/max_blk≥49KB，只在堆真正健康时握手，
+//     避免在长跑碎片堆上把 8BIT 池打到见底（实测宽松档在碎片期导致
+//     min_heap8=184B、云端上报一起 -1）。窗口外不满足即零分配跳过，不硬试。
+const size_t kHeapFreeFloorBoot = 40 * 1024;
+const size_t kHeapMaxBlockFloorBoot = 34 * 1024;
+const size_t kHeapFreeFloorStrict = 64 * 1024;
+const size_t kHeapMaxBlockFloorStrict = 49 * 1024;
 
 // OTA 分区状态：esp_ota_get_state_partition 的取值里仅这两个视为无效
 //（与 WifiOta.cpp cleanupInvalidOtaPartition 的判定一致）。
@@ -60,6 +72,14 @@ struct ReleaseInfo {
     String url;
     size_t size = 0;
     String digest; // "sha256:<hex>" 或空（为空时跳过摘要校验）
+};
+
+// 与云端上报共享 TLS 锁：查新/下载和心跳不得同时握手，否则双会话会把
+// 8BIT 池打穿并触发 TASK_WDT（Issue #222 实车复现）。
+class TlsLease {
+public:
+    TlsLease() { xSemaphoreTake(mus4cloud::sharedTlsMutex(), portMAX_DELAY); }
+    ~TlsLease() { xSemaphoreGive(mus4cloud::sharedTlsMutex()); }
 };
 
 // ── 状态（s_stateMutex 保护；volatile 标志除外）────────────────────────────
@@ -488,14 +508,20 @@ enum FetchOutcome {
     FETCH_OK = 0,
     FETCH_HTTP_ERROR,
     FETCH_PARSE_ERROR,
+    FETCH_LOW_HEAP,
 };
 
 bool heapGateOk()
 {
     size_t free8 = heap_caps_get_free_size(MALLOC_CAP_8BIT);
     size_t maxBlk = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
-    if (free8 < kHeapFreeFloor || maxBlk < kHeapMaxBlockFloor) {
-        mus4Logf("ota", "update skipped low heap free8=%u max_blk=%u", (unsigned)free8, (unsigned)maxBlk);
+    // 开机干净窗口用宽松档抢首查窗口，窗口后用严格档防碎片期硬握手。
+    const bool strict = millis() >= kEarlyWindowMs;
+    const size_t freeFloor = strict ? kHeapFreeFloorStrict : kHeapFreeFloorBoot;
+    const size_t maxFloor = strict ? kHeapMaxBlockFloorStrict : kHeapMaxBlockFloorBoot;
+    if (free8 < freeFloor || maxBlk < maxFloor) {
+        mus4Logf("ota", "update skipped low heap%s free8=%u max_blk=%u",
+                 strict ? " (strict)" : "", (unsigned)free8, (unsigned)maxBlk);
         return false;
     }
     return true;
@@ -510,6 +536,9 @@ void bumpBackoff()
 FetchOutcome fetchReleaseInfo(bool beta, ReleaseInfo& out, bool& foundAny, int* httpCodeOut)
 {
     foundAny = false;
+    TlsLease tlsLease;
+    // 必须在拿到共享锁后重新测堆：等待云端握手期间堆可能已被消耗/碎化。
+    if (!heapGateOk()) return FETCH_LOW_HEAP;
     // TLS 会话每次新建、用完即弃（v1.10.17 经验：不跨跳复用 keep-alive）
     WiFiClientSecure client;
     client.setInsecure();
@@ -524,7 +553,9 @@ FetchOutcome fetchReleaseInfo(bool beta, ReleaseInfo& out, bool& foundAny, int* 
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
     http.setConnectTimeout(kConnectTimeoutMs);
     http.setTimeout(kReadTimeoutMs);
+    yield();
     int code = http.GET();
+    yield();
     if (httpCodeOut != nullptr) *httpCodeOut = code;
     if (code != 200) {
         http.end();
@@ -585,8 +616,9 @@ void doCheck()
     ReleaseInfo info;
     bool foundAny = false;
     int httpCode = 0;
-    if (!heapGateOk()) {
-        s_lastCheckMs = millis();
+    FetchOutcome outcome = fetchReleaseInfo(beta, info, foundAny, &httpCode);
+    s_lastCheckMs = millis();
+    if (outcome == FETCH_LOW_HEAP) {
         bumpBackoff();
         stateLock();
         strlcpy(s_error, "low heap, will retry", sizeof(s_error));
@@ -595,8 +627,6 @@ void doCheck()
         stateUnlock();
         return;
     }
-    FetchOutcome outcome = fetchReleaseInfo(beta, info, foundAny, &httpCode);
-    s_lastCheckMs = millis();
     if (outcome != FETCH_OK) {
         bumpBackoff();
         String msg;
@@ -686,6 +716,7 @@ StageOutcome downloadAndStageImage(const ReleaseInfo& target)
     if (!Update.begin(total > 0 ? total : UPDATE_SIZE_UNKNOWN)) {
         errMsg = String("begin failed: ") + Update.errorString();
     } else {
+        TlsLease tlsLease;
         WiFiClientSecure client;
         client.setInsecure();
         HTTPClient http;
@@ -697,7 +728,9 @@ StageOutcome downloadAndStageImage(const ReleaseInfo& target)
             http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
             http.setConnectTimeout(kConnectTimeoutMs);
             http.setTimeout(kReadTimeoutMs);
-            int code = http.GET();
+            yield();
+    int code = http.GET();
+    yield();
             if (code != 200) {
                 errMsg = String("asset download http ") + code;
             } else {

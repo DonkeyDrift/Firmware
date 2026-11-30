@@ -32,9 +32,23 @@ def test_updater_stages_with_seed_semantics_and_pending_flag():
     assert 'target.digest.startsWith(prefix)' in source
     assert '"sha256 mismatch (release digest)"' in source
     assert '"asset digest format invalid, refusing"' in source
-    # TLS 堆门限（CloudReporter 经验）与低堆零分配跳过
+    # TLS 堆门限（Issue #222）与低堆零分配跳过；门限必须匹配实车画像
+    # （free8≈42–47KB、max_blk≈40.9KB），严格 64KB 会把唯一查新窗口关死
     assert "heap_caps_get_free_size(MALLOC_CAP_8BIT)" in source
     assert "heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)" in source
+    assert "kHeapFreeFloorBoot = 40 * 1024" in source
+    assert "kHeapMaxBlockFloorBoot = 34 * 1024" in source
+    assert "kHeapFreeFloorStrict = 64 * 1024" in source
+    assert "kHeapMaxBlockFloorStrict = 49 * 1024" in source
+    assert "kEarlyWindowMs" in source
+    assert "const bool strict = millis() >= kEarlyWindowMs" in source
+    # 云端上报与一键更新共享 TLS 锁，禁止双握手并发打穿 8BIT 池（Issue #222）
+    assert '#include "CloudReporter.h"' in source
+    assert "mus4cloud::sharedTlsMutex()" in source
+    assert source.count("TlsLease tlsLease;") >= 2
+    # HTTPS 超时必须短于 loopTask 看门狗，避免 GitHub 慢握手触发 TASK_WDT
+    assert "kConnectTimeoutMs = 3000" in source
+    assert "kReadTimeoutMs = 5000" in source
     # 版本比较容忍 v 前缀；Beta 渠道按 semver 取最新 prerelease
     assert "semverGreater(" in source
     assert "prerelease" in source

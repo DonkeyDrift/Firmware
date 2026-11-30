@@ -1,3 +1,28 @@
+## 2026-11-30 v1.10.25
+
+- fix(ota): 查新 HTTPS 超时压到看门狗以下（Issue #222 续）——v1.10.24 共享 TLS 锁后仍复现 TASK_WDT，确认根因是 GitHub 握手/读取阻塞 core0 超过 loopTask 5s 看门狗；connect 10s→3s、read 15s→5s，GET 前后主动 yield，失败即退避下次再试
+  - `libraries/mus4_update/src/FirmwareUpdater.cpp`：`kConnectTimeoutMs=3000`、`kReadTimeoutMs=5000`；`tests/test_firmware_auto_update.py` 钉住超时值。
+  - 验证：定向 updater+cloud 227 项通过；编译经 CI；实车 OTA 后手动查新不再 TASK_WDT 为最终验收。
+
+## 2026-11-30 v1.10.24
+
+- fix(ota,cloud): 一键更新与云端上报共享 TLS 互斥体（Issue #222 续）——v1.10.23 实车手动查新稳定触发 TASK_WDT：两个模块同时做 WiFiClientSecure 握手，8BIT 池被双会话打穿
+  - `mus4_cloud/CloudReporter.h/.cpp`：新增 `sharedTlsMutex()`，云端每跳上报在锁内完成堆门限检查、握手、响应与 `client.stop()`；无论云端开关是否启用都提供锁。
+  - `mus4_update/FirmwareUpdater.cpp`：查新与资产下载同样在锁内执行，且查新在拿到锁后重新测堆；`library.properties` 增加 mus4_cloud 依赖。锁用完即释放，云端心跳最多等待一次查新/下载结束。
+  - 验证：定向 updater+cloud 31 项通过；编译经 CI；实车 OTA 后手动查新不再 TASK_WDT 为最终验收。
+
+## 2026-11-30 v1.10.23
+
+- fix(ota): 查新堆门限改为与云端同款双档（Issue #222 续）——v1.10.22 只用宽松 40/34KB 在实车长跑碎片堆上硬握手，把 8BIT 池打到 min_heap8=184B、云端上报一起 -1；改为开机干净窗口(5min)用 40/34KB 抢首查、窗口后用严格 64/49KB 只在堆健康时握手，失败退避封顶 30min
+  - `libraries/mus4_update/src/FirmwareUpdater.cpp`：`heapGateOk()` 按 `millis()<kEarlyWindowMs` 选档；`kBackoffCapMs` 30min；`tests/test_firmware_auto_update.py` 钉住双档常量与窗口语义。
+  - 实车：v1.10.22 OTA 刷入验证暴露碎片堆硬握手问题；v1.10.23 修复后待再次 OTA 验证首查窗口内成功查新、窗口外不硬试。
+
+## 2026-11-30 v1.10.22
+
+- fix(ota): 一键更新低堆门限对齐实车画像（Issue #222）——TLS 查新门限从严格 free8≥64KB/max_blk≥40KB 放宽为 free8≥40KB/max_blk≥34KB，与 CloudReporter 早期窗口同款；修复实车长跑后 free8 稳定在 42–47KB 时每轮查新被零分配跳过、顶栏更新按钮永不出现的问题
+  - `libraries/mus4_update/src/FirmwareUpdater.cpp`：`kHeapFreeFloor`/`kHeapMaxBlockFloor` 调整，注释记录实测依据；`tests/test_firmware_auto_update.py` 钉住门限值防回归。
+  - 验证：定向测试 7 passed；全量 pytest 483 passed（1 项 Tony 基线既有失败与本改动无关）；编译经 PR CI（本仓 CI 仅 main 触发，按惯例走临时 main 分支）。
+
 # CHANGELOG.md
 
 ## 2026-11-29 v1.10.21

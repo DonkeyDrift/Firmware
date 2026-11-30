@@ -23,6 +23,13 @@
   - `tests/test_wireless_console_policy.py` / `tests/test_joystick_calibration.py`：覆盖查询/设置权限差异、auth-disabled 仍受 Park 约束、新中点必须严格跨越旧限幅；修复前策略与 C++ 守卫回归失败，修复后通过。
   - 验证：相关策略/校准 **96 passed + 31 subtests**；固件全量 **476 passed, 1 skipped + 31 subtests**；隔离 Arduino CLI 1.6.0 + ESP32 3.3.12 核心真实编译通过，SHA-256 `e05b74f412202347529fe1ac60d5ad3e93de1e36b30612781450755eacbc37b5`。BuildInfo 升至 v1.10.19。
 
+## 2026-11-30 v1.10.22
+
+- fix(cloud): 停用「找 Donkey Car」云端上报（Issue #223）——默认域名 find-dkc.pages.dev 权威 DNS 已无 A/AAAA 记录，用户确认不再需要该功能
+  - `FirmwareConfig.h`：注释 `#define ENABLE_CLOUD_REPORT`；`CloudReporter.cpp` 已有 `#else` 空操作分支，`mus4cloud::update()` 变为零成本空函数，不再发起任何 HTTPS 上报。
+  - 保留 `mus4_cloud` 库、默认地址与节奏常量 dormant，日后服务恢复只需取消注释；契约测试同步断言开关已关、库代码保留。
+  - 验证：全量 pytest 484 passed + 31 subtests；PR CI 双板编译；OTA 刷车后 `/api/status` 正常、日志不再有 `POST /report` 重试。
+
 ## 2026-11-29 v1.10.18
 
 - fix(stats): 无线控制台帧/错误计数器跨任务原子自增与一致快照（Issue #211）

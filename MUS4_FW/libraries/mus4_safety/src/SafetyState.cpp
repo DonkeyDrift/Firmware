@@ -36,7 +36,7 @@ void emergencyStop()
     switch (emergencyStopState)
     {
     case EST_IDLE:
-        if (car_output.throttle > 0)
+        if (car_output.throttle != 0)
         {
             mus4LogLine("tui", "Start Emergency stop");
             car_output.throttle = 15;

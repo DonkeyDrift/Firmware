@@ -15,6 +15,7 @@
 #include <ctype.h>
 
 #include "BuildInfo.h"
+#include "CloudReporter.h"
 #include "Mus4Log.h"
 #include "RuntimeState.h"
 #include "WifiOta.h"
@@ -37,18 +38,29 @@ const unsigned long kFirstCheckDelayMs = 60UL * 1000UL;   // 联网后首查延�
 const unsigned long kTaskPollMs = 1000;                   // worker 空闲轮询节奏
 const unsigned long kStallTimeoutMs = 30UL * 1000UL;      // 下载流空闲兜底
 const unsigned long kOverrideWaitMs = 2000;               // 手动覆盖时等待后台中止的上限
-const int kConnectTimeoutMs = 10000;
-const int kReadTimeoutMs = 15000;
+// GitHub 握手/读取必须短于 loopTask 看门狗（5s）：v1.10.24 实车用
+// 10s/15s 超时，网络稍慢就把 core0 阻塞到 TASK_WDT。3s/5s 失败即退避，
+// 下次再试，绝不长时间占住 WiFi/LWIP 所在核。
+const int kConnectTimeoutMs = 3000;
+const int kReadTimeoutMs = 5000;
 const int kMaxApiCandidates = 64;                         // releases 数组扫描上限（per_page=10 足够）
 const size_t kChunkSize = 1024;                           // 下载块大小（堆上缓冲）
 const uint32_t kUpdateTaskStack = 8192;                   // 与 cloud-report 同级（TLS 握手 ~48KB 堆峰值）
 const unsigned long kBackoffStepMs = 60UL * 1000UL;       // 检查/下载失败退避步长
-const unsigned long kBackoffCapMs = 300UL * 1000UL;       // 退避封顶
+const unsigned long kBackoffCapMs = 1800UL * 1000UL;      // 退避封顶 30min：TLS 失败会把
+                                                          // 8BIT 池打到见底，必须留足恢复时间
+const unsigned long kEarlyWindowMs = 5UL * 60UL * 1000UL; // 开机干净窗口（与 CloudReporter 同款）
 
-// TLS 堆门限（CloudReporter v1.10.17 经验的保守单门限）：握手峰值 ~48.8KB，
-// 不达标时本轮零分配跳过，避免给 DRAM 池加冲击。
-const size_t kHeapFreeFloor = 64 * 1024;
-const size_t kHeapMaxBlockFloor = 40 * 1024;
+// TLS 堆门限（Issue #222，v1.10.23）：与 CloudReporter 完全同款的双档语义。
+//   - 开机干净窗口（5min 内）用宽松档 free8≥40KB/max_blk≥34KB（实测开机画像
+//     free8≈42–48KB，正好覆盖；worker 首查延迟 60s 就在该窗口内）；
+//   - 窗口之后用严格档 free8≥64KB/max_blk≥49KB，只在堆真正健康时握手，
+//     避免在长跑碎片堆上把 8BIT 池打到见底（实测宽松档在碎片期导致
+//     min_heap8=184B、云端上报一起 -1）。窗口外不满足即零分配跳过，不硬试。
+const size_t kHeapFreeFloorBoot = 40 * 1024;
+const size_t kHeapMaxBlockFloorBoot = 34 * 1024;
+const size_t kHeapFreeFloorStrict = 64 * 1024;
+const size_t kHeapMaxBlockFloorStrict = 49 * 1024;
 
 // OTA 分区状态：esp_ota_get_state_partition 的取值里仅这两个视为无效
 //（与 WifiOta.cpp cleanupInvalidOtaPartition 的判定一致）。
@@ -60,6 +72,14 @@ struct ReleaseInfo {
     String url;
     size_t size = 0;
     String digest; // "sha256:<hex>" 或空（为空时跳过摘要校验）
+};
+
+// 与云端上报共享 TLS 锁：查新/下载和心跳不得同时握手，否则双会话会把
+// 8BIT 池打穿并触发 TASK_WDT（Issue #222 实车复现）。
+class TlsLease {
+public:
+    TlsLease() { xSemaphoreTake(mus4cloud::sharedTlsMutex(), portMAX_DELAY); }
+    ~TlsLease() { xSemaphoreGive(mus4cloud::sharedTlsMutex()); }
 };
 
 // ── 状态（s_stateMutex 保护；volatile 标志除外）────────────────────────────
@@ -77,6 +97,7 @@ bool s_taskStarted = false;
 // 原子标志（无锁写、单消费者读）
 volatile bool s_forceCheck = false;
 volatile bool s_abortRequested = false;
+volatile bool s_jobQueued = false; // 已提交给云端 TLS worker，防止重复排队
 
 // 下载目标（仅 worker 任务读写；noteManualOverride 经互斥锁清 g_hasTarget）
 ReleaseInfo g_target;
@@ -213,7 +234,42 @@ bool semverGreater(const char* cand, const char* cur)
 // 的 browser_download_url / size / digest；其余值跳过。全程无大缓冲（GitHub
 // /releases 列表可达几十 KB，不能整读进堆）。
 
-void scanSkipWs(Stream& s)
+// NetworkClientSecure::peek() 在 core 3.3.12 内部走 Stream::timedRead()，
+// 该实现无 yield 地忙等 read()，JSON 扫描频繁 peek 时会饿死 idle/loopTask
+// 并触发 TASK_WDT（Issue #222 实车复现）。这里用单字节回推 + available()
+// 实现非阻塞 peek；等待数据时 vTaskDelay(1) 主动让出 CPU。
+class JsonInput {
+public:
+    explicit JsonInput(Stream& stream) : _stream(stream) {}
+
+    int peek()
+    {
+        if (_pushback >= 0) return _pushback;
+        const unsigned long startMs = millis();
+        for (;;) {
+            if (_stream.available() > 0) {
+                int c = _stream.read();
+                if (c >= 0) _pushback = c;
+                return c;
+            }
+            if (millis() - startMs > (unsigned long)kReadTimeoutMs) return -1;
+            vTaskDelay(pdMS_TO_TICKS(1));
+        }
+    }
+
+    int read()
+    {
+        int c = peek();
+        if (c >= 0) _pushback = -1;
+        return c;
+    }
+
+private:
+    Stream& _stream;
+    int _pushback = -1;
+};
+
+void scanSkipWs(JsonInput& s)
 {
     int c;
     while ((c = s.peek()) != -1 && (c == ' ' || c == '\t' || c == '\n' || c == '\r')) {
@@ -221,13 +277,13 @@ void scanSkipWs(Stream& s)
     }
 }
 
-bool scanExpect(Stream& s, char c)
+bool scanExpect(JsonInput& s, char c)
 {
     scanSkipWs(s);
     return s.read() == c;
 }
 
-bool scanReadString(Stream& s, String& out, size_t maxLen)
+bool scanReadString(JsonInput& s, String& out, size_t maxLen)
 {
     scanSkipWs(s);
     if (s.read() != '"') return false;
@@ -271,7 +327,7 @@ bool scanReadString(Stream& s, String& out, size_t maxLen)
 }
 
 /// 跳过任意 JSON 值（string/number/literal/object/array），depth 限制防失控。
-bool scanSkipValue(Stream& s, int depth = 0)
+bool scanSkipValue(JsonInput& s, int depth = 0)
 {
     scanSkipWs(s);
     int c = s.peek();
@@ -313,7 +369,7 @@ bool scanSkipValue(Stream& s, int depth = 0)
     }
 }
 
-bool scanReadNumber(Stream& s, long& out)
+bool scanReadNumber(JsonInput& s, long& out)
 {
     scanSkipWs(s);
     bool any = false;
@@ -334,7 +390,7 @@ bool scanReadNumber(Stream& s, long& out)
 }
 
 /// 扫描 assets 数组，捕获平台资产（name==kAssetName）的下载信息。
-bool scanAssetsArray(Stream& s, ReleaseInfo& out, bool& assetFound)
+bool scanAssetsArray(JsonInput& s, ReleaseInfo& out, bool& assetFound)
 {
     if (!scanExpect(s, '[')) return false;
     scanSkipWs(s);
@@ -390,7 +446,7 @@ bool scanAssetsArray(Stream& s, ReleaseInfo& out, bool& assetFound)
 }
 
 /// 扫描单个 release 对象（当前位置在 '{'）。
-bool scanReleaseObject(Stream& s, ReleaseInfo& out, bool& isPrerelease, bool& assetFound)
+bool scanReleaseObject(JsonInput& s, ReleaseInfo& out, bool& isPrerelease, bool& assetFound)
 {
     if (!scanExpect(s, '{')) return false;
     scanSkipWs(s);
@@ -432,7 +488,7 @@ bool scanReleaseObject(Stream& s, ReleaseInfo& out, bool& isPrerelease, bool& as
 /// Beta 渠道：扫描 releases 数组，取「带平台资产的 prerelease 中 semver 最新」。
 ///（GitHub 列表按 created_at 排序，重发布的 draft 会保持旧 created_at，
 /// 因此必须按 tag 排序 —— gym-donkeycar simulator_updater 的同一教训。）
-bool scanReleasesArray(Stream& s, ReleaseInfo& best, bool& foundAny)
+bool scanReleasesArray(JsonInput& s, ReleaseInfo& best, bool& foundAny)
 {
     if (!scanExpect(s, '[')) return false;
     scanSkipWs(s);
@@ -488,14 +544,20 @@ enum FetchOutcome {
     FETCH_OK = 0,
     FETCH_HTTP_ERROR,
     FETCH_PARSE_ERROR,
+    FETCH_LOW_HEAP,
 };
 
 bool heapGateOk()
 {
     size_t free8 = heap_caps_get_free_size(MALLOC_CAP_8BIT);
     size_t maxBlk = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
-    if (free8 < kHeapFreeFloor || maxBlk < kHeapMaxBlockFloor) {
-        mus4Logf("ota", "update skipped low heap free8=%u max_blk=%u", (unsigned)free8, (unsigned)maxBlk);
+    // 开机干净窗口用宽松档抢首查窗口，窗口后用严格档防碎片期硬握手。
+    const bool strict = millis() >= kEarlyWindowMs;
+    const size_t freeFloor = strict ? kHeapFreeFloorStrict : kHeapFreeFloorBoot;
+    const size_t maxFloor = strict ? kHeapMaxBlockFloorStrict : kHeapMaxBlockFloorBoot;
+    if (free8 < freeFloor || maxBlk < maxFloor) {
+        mus4Logf("ota", "update skipped low heap%s free8=%u max_blk=%u",
+                 strict ? " (strict)" : "", (unsigned)free8, (unsigned)maxBlk);
         return false;
     }
     return true;
@@ -510,6 +572,30 @@ void bumpBackoff()
 FetchOutcome fetchReleaseInfo(bool beta, ReleaseInfo& out, bool& foundAny, int* httpCodeOut)
 {
     foundAny = false;
+    TlsLease tlsLease;
+    // 必须在拿到共享锁后重新测堆：等待云端握手期间堆可能已被消耗/碎化。
+    if (!heapGateOk()) return FETCH_LOW_HEAP;
+    // HTTPClient 的 connect timeout 不覆盖 lwIP getaddrinfo；单独解析并记录，
+    // 区分 DNS 失败与 TLS/HTTP 失败（Issue #222 实车诊断）。
+    IPAddress apiIp;
+    int dnsOk = WiFi.hostByName("api.github.com", apiIp);
+    mus4Logf("ota", "update dns=%d ip=%s", dnsOk, apiIp.toString().c_str());
+    if (!dnsOk) {
+        if (httpCodeOut != nullptr) *httpCodeOut = -2;
+        return FETCH_HTTP_ERROR;
+    }
+    // 一次性 TCP 连通性诊断：区分路由器禁止出站与 TLS/堆问题。
+    static bool tcpProbed = false;
+    if (!tcpProbed) {
+        tcpProbed = true;
+        WiFiClient probe443;
+        WiFiClient probe80;
+        int ok443 = probe443.connect("api.github.com", 443, 3000);
+        probe443.stop();
+        int ok80 = probe80.connect("api.github.com", 80, 3000);
+        probe80.stop();
+        mus4Logf("ota", "update tcp443=%d tcp80=%d", ok443, ok80);
+    }
     // TLS 会话每次新建、用完即弃（v1.10.17 经验：不跨跳复用 keep-alive）
     WiFiClientSecure client;
     client.setInsecure();
@@ -524,7 +610,9 @@ FetchOutcome fetchReleaseInfo(bool beta, ReleaseInfo& out, bool& foundAny, int* 
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
     http.setConnectTimeout(kConnectTimeoutMs);
     http.setTimeout(kReadTimeoutMs);
+    yield();
     int code = http.GET();
+    yield();
     if (httpCodeOut != nullptr) *httpCodeOut = code;
     if (code != 200) {
         http.end();
@@ -536,12 +624,13 @@ FetchOutcome fetchReleaseInfo(bool beta, ReleaseInfo& out, bool& foundAny, int* 
         return FETCH_PARSE_ERROR;
     }
     bool ok;
+    JsonInput input(*body);
     if (beta) {
-        ok = scanReleasesArray(*body, out, foundAny);
+        ok = scanReleasesArray(input, out, foundAny);
     } else {
         bool pre = false;
         bool assetFound = false;
-        ok = scanReleaseObject(*body, out, pre, assetFound);
+        ok = scanReleaseObject(input, out, pre, assetFound);
         foundAny = ok && assetFound && !out.tag.isEmpty() && !out.url.isEmpty();
     }
     http.end();
@@ -585,8 +674,9 @@ void doCheck()
     ReleaseInfo info;
     bool foundAny = false;
     int httpCode = 0;
-    if (!heapGateOk()) {
-        s_lastCheckMs = millis();
+    FetchOutcome outcome = fetchReleaseInfo(beta, info, foundAny, &httpCode);
+    s_lastCheckMs = millis();
+    if (outcome == FETCH_LOW_HEAP) {
         bumpBackoff();
         stateLock();
         strlcpy(s_error, "low heap, will retry", sizeof(s_error));
@@ -595,13 +685,13 @@ void doCheck()
         stateUnlock();
         return;
     }
-    FetchOutcome outcome = fetchReleaseInfo(beta, info, foundAny, &httpCode);
-    s_lastCheckMs = millis();
     if (outcome != FETCH_OK) {
         bumpBackoff();
         String msg;
         if (outcome == FETCH_HTTP_ERROR) {
-            if (httpCode == 403 || httpCode == 429) {
+            if (httpCode == -2) {
+                msg = "GitHub dns failed";
+            } else if (httpCode == 403 || httpCode == 429) {
                 msg = String("GitHub rate limited (") + httpCode + ")";
             } else {
                 msg = String("GitHub http ") + httpCode;
@@ -686,6 +776,7 @@ StageOutcome downloadAndStageImage(const ReleaseInfo& target)
     if (!Update.begin(total > 0 ? total : UPDATE_SIZE_UNKNOWN)) {
         errMsg = String("begin failed: ") + Update.errorString();
     } else {
+        TlsLease tlsLease;
         WiFiClientSecure client;
         client.setInsecure();
         HTTPClient http;
@@ -697,7 +788,9 @@ StageOutcome downloadAndStageImage(const ReleaseInfo& target)
             http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
             http.setConnectTimeout(kConnectTimeoutMs);
             http.setTimeout(kReadTimeoutMs);
-            int code = http.GET();
+            yield();
+    int code = http.GET();
+    yield();
             if (code != 200) {
                 errMsg = String("asset download http ") + code;
             } else {
@@ -844,36 +937,47 @@ StageOutcome downloadAndStageImage(const ReleaseInfo& target)
     return outcome;
 }
 
+bool updateDue()
+{
+    unsigned long now = millis();
+    if (s_forceCheck) {
+        s_forceCheck = false;
+        return true;
+    }
+    if (s_lastCheckMs == 0) return now >= kFirstCheckDelayMs;
+    unsigned long interval = s_backoffMs > 0 ? s_backoffMs : kCheckIntervalMs;
+    return (now - s_lastCheckMs) >= interval;
+}
+
+void runUpdateJobOnce()
+{
+    if (s_abortRequested) s_abortRequested = false;
+    doCheck();
+    if (g_hasTarget && currentState() == UPD_AVAILABLE) {
+        StageOutcome outcome = downloadAndStageImage(g_target);
+        if (outcome == STAGE_FAILED) {
+            // 失败退避后重查重下；AVAILABLE 状态保留，用户也可手动「立即检查」
+            s_lastCheckMs = millis();
+            bumpBackoff();
+            setState(UPD_AVAILABLE);
+        }
+    }
+}
+
+// 仅在云端未启用时使用的回退 worker；正常固件 ENABLE_CLOUD_REPORT 开启，
+// 查新/下载交给云端 TLS worker，避免额外 8KB 任务栈压垮 TLS 堆。
 void firmwareUpdateTask(void*)
 {
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(kTaskPollMs));
         if (WiFi.status() != WL_CONNECTED) continue;
-
-        // 手动让位标志消费：noteManualOverride() 置位时 g_hasTarget 已被清空，
-        // 这里消费掉标志，避免下次下载在第一块就被残留标志误中止。
-        if (s_abortRequested) s_abortRequested = false;
-
-        unsigned long now = millis();
-        bool due;
-        if (s_forceCheck) {
-            s_forceCheck = false;
-            due = true;
-        } else if (s_lastCheckMs == 0) {
-            due = now >= kFirstCheckDelayMs;
-        } else {
-            unsigned long interval = s_backoffMs > 0 ? s_backoffMs : kCheckIntervalMs;
-            due = (now - s_lastCheckMs) >= interval;
+        if (updateDue()) {
+            runUpdateJobOnce();
+            continue;
         }
-        if (due) {
-            doCheck();
-            continue; // 检查后下一拍再评估下载
-        }
-
         if (g_hasTarget && currentState() == UPD_AVAILABLE) {
             StageOutcome outcome = downloadAndStageImage(g_target);
             if (outcome == STAGE_FAILED) {
-                // 失败退避后重查重下；AVAILABLE 状态保留，用户也可手动「立即检查」
                 s_lastCheckMs = millis();
                 bumpBackoff();
                 setState(UPD_AVAILABLE);
@@ -885,6 +989,12 @@ void firmwareUpdateTask(void*)
 }  // namespace
 
 // ── 公开 API ────────────────────────────────────────────────────────────────
+
+void runFirmwareUpdateJob()
+{
+    runUpdateJobOnce();
+    s_jobQueued = false;
+}
 
 void loadUpdateChannelPreference()
 {
@@ -973,16 +1083,31 @@ bool applyStagedFirmwareInstall()
 
 void updateFirmwareUpdater()
 {
-    if (s_taskStarted) return;
     if (WiFi.status() != WL_CONNECTED) return;
     if (WiFi.localIP() == IPAddress(0, 0, 0, 0)) return;
+
+    if (mus4cloud::isConfigured()) {
+        // 正常路径：复用云端 TLS worker 的 8KB 任务栈。独立 update worker 的
+        // 8KB 栈会把 8BIT 池从 ~49.7KB 压到 ~41.7KB，低于 TLS 握手峰值，
+        // 导致 DNS 成功但握手必败（Issue #222 实车取证）。
+        if (s_jobQueued) return;
+        if (updateDue()) {
+            s_jobQueued = true;
+            mus4cloud::requestTlsJob(runFirmwareUpdateJob);
+            mus4Logf("ota", "update job queued (repo=%s channel=%s)",
+                     kUpdateRepo, updateChannelName());
+        }
+        return;
+    }
+
+    // 云端未启用时的回退路径：独立 worker（core1/priority0，低于控制 loop）。
+    if (s_taskStarted) return;
     if (xTaskCreatePinnedToCore(firmwareUpdateTask, "ota-update", kUpdateTaskStack,
-                                nullptr, 1, nullptr, 0) == pdPASS) {
+                                nullptr, 0, nullptr, 1) == pdPASS) {
         s_taskStarted = true;
         mus4Logf("ota", "auto update worker armed (repo=%s channel=%s)",
                  kUpdateRepo, updateChannelName());
     } else {
-        // 低堆回退：本轮放弃，主循环下轮再试
         mus4LogLine("ota", "auto update worker create failed, will retry");
     }
 }

@@ -12,6 +12,7 @@ WEB_ASSETS = PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleAssets
 SKETCH = PROJECT_ROOT / "MUS4_FW.ino"
 CONFIG = PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "FirmwareConfig.h"
 PUBLISH = PROJECT_ROOT / "tools" / "publish_release.py"
+CLOUD_REPORTER = PROJECT_ROOT / "libraries" / "mus4_cloud" / "src" / "CloudReporter.cpp"
 
 
 def test_config_defines_auto_update_gate_and_repo():
@@ -134,6 +135,13 @@ def test_web_console_frontend_button_states_and_settings_row():
     assert zh and zh == en
     # 确认弹窗带版本号占位符替换
     assert "upd.confirmTitle" in source and "%V" in source
+
+
+def test_cloud_reporter_has_single_tls_job_definition():
+    source = CLOUD_REPORTER.read_text(encoding="utf-8")
+    # The ENABLE_CLOUD_REPORT implementation owns the queue; the disabled stub
+    # must not redefine the same external symbol.
+    assert source.count("void requestTlsJob(") == 1
 
 
 def test_publish_script_encodes_release_convention():

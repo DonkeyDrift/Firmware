@@ -544,10 +544,6 @@ bool isConfigured()
     return false;
 }
 
-void requestTlsJob(TlsJob)
-{
-}
-
 }  // namespace mus4cloud
 
 #endif  // ENABLE_CLOUD_REPORT

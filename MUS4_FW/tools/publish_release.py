@@ -179,7 +179,12 @@ def publish(
         return 2
 
     notes = extract_changelog_notes((changelog_path or CHANGELOG).read_text(encoding="utf-8"), version)
-    gh_cmd = build_gh_command(version, asset, channel, args.repo, notes, target_branch=branch)
+    # Release target must be a branch that exists on the remote. With
+    # --force-channel the local branch may be a short-lived sync/CI branch
+    # that no longer exists by the time the release is created, so map the
+    # channel to the canonical remote branch instead.
+    target_branch = "Tony" if channel == "prerelease" else "main"
+    gh_cmd = build_gh_command(version, asset, channel, args.repo, notes, target_branch=target_branch)
     if args.dry_run:
         print("dry-run release: %s" % " ".join(gh_cmd))
         return 0

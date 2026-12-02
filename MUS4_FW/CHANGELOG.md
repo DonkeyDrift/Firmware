@@ -1,3 +1,9 @@
+## 2026-12-02 v1.10.31
+
+- security(web): 更新渠道 POST 补鉴权——未认证客户端可修改 stable/beta 渠道并触发重查（Issue #237）
+  - `mus4_web/WebConsoleServer.cpp`：`handleWifiWebUpdateChannelSet()` 增加与更新安装一致的 `isWifiWebUpdateAuthOk()` 门禁；未认证返回 401 且不写 NVS、不触发检查。
+  - 验证：静态契约测试新增渠道接口鉴权回归（13 passed）；编译经 CI；未做实车刷写。
+
 ## 2026-12-01 v1.10.30
 
 - diag(ota): 增加一次性 TCP 443/80 连通性探测（Issue #222 续）——v1.10.29 复用云端 worker 后 Web/WDT 恢复正常、worker 栈高水位 3.8KB，但 TLS 仍失败；DNS 已确认成功，需区分路由器禁止出站与 TLS/堆问题

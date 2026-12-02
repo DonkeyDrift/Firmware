@@ -24,6 +24,7 @@
 // otaRuntime 定义在主 sketch（MUS4_FW.ino）；这里只读写 windowOpen / inProgress /
 // parkGuardActive 三个字段，与 WebConsoleServer.cpp 的用法一致。
 extern OtaRuntimeState otaRuntime;
+extern WifiRuntimeState wifiRuntime;
 
 namespace mus4update {
 
@@ -753,7 +754,11 @@ StageOutcome downloadAndStageImage(const ReleaseInfo& target)
         setError("no OTA slot available");
         return STAGE_FAILED;
     }
-    if (otaRuntime.windowOpen || otaRuntime.inProgress) {
+    // 互斥语义区分「窗口开放/监听」与「实际上传中」：真实上传（inProgress）必让；
+    // 普通手动 OTA 窗口也保持让位。DEV 模式的常驻窗口只是保持监听，不再阻塞
+    // 后台自动下载（Issue #236）；上传真正开始时会置 inProgress，下载循环内的
+    // inProgress 检查仍保证与真实 OTA 上传互斥。
+    if (otaRuntime.inProgress || (otaRuntime.windowOpen && !wifiRuntime.devModeEnabled)) {
         return STAGE_BUSY; // 本轮不抢，状态保持 AVAILABLE 下轮再试
     }
 

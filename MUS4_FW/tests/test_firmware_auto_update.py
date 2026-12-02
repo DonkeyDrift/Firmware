@@ -113,6 +113,17 @@ def test_web_console_update_api_registered_and_install_restarts():
     assert source.count("mus4update::noteManualOverride()") >= 2
 
 
+def test_channel_set_requires_auth_before_nvs_write():
+    source = WEB_SERVER.read_text(encoding="utf-8")
+    set_at = source.index("static void handleWifiWebUpdateChannelSet()")
+    set_body = source[set_at:set_at + 1200]
+    # 渠道切换与更新检查/安装同款鉴权：未认证 401，且不得触达 NVS 写入
+    assert "isWifiWebUpdateAuthOk()" in set_body
+    assert "NACK:AUTH_REQUIRED" in set_body
+    assert set_body.index("isWifiWebUpdateAuthOk()") < set_body.index("hasArg")
+    assert set_body.index("NACK:AUTH_REQUIRED") < set_body.index("saveUpdateChannelPreference")
+
+
 def test_web_console_frontend_button_states_and_settings_row():
     source = WEB_ASSETS.read_text(encoding="utf-8")
     # 顶栏按钮：版本号前、椭圆胶囊展开、下载百分比、staged 安装态样式

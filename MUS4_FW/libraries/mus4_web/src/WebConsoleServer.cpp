@@ -1806,6 +1806,13 @@ static void handleWifiWebUpdateChannelSet()
 {
     unsigned long startedMs = millis();
     sendWifiWebApiHeaders();
+    // 渠道切换会改写 NVS 并触发重新检查，与更新检查/安装同款鉴权；
+    // 未认证请求不得修改渠道（Issue #237）。
+    if (!isWifiWebUpdateAuthOk()) {
+        wifiWebServer.send(401, "text/plain", "NACK:AUTH_REQUIRED\n");
+        recordWifiWebHandlerDt(startedMs, wifiWebHttpMaxDtMs);
+        return;
+    }
     if (!wifiWebServer.hasArg("channel")) {
         wifiWebServer.send(400, "application/json", "{\"error\":\"invalid_value\"}");
         recordWifiWebHandlerDt(startedMs, wifiWebHttpMaxDtMs);

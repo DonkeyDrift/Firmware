@@ -32,6 +32,25 @@ def _result(returncode=0, stdout="", stderr=""):
     return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=stderr)
 
 
+def _fake_image(version="v1.10.18"):
+    """Craft a minimal ESP32 app image carrying an esp_app_desc version field."""
+    header = b"\xe9" + b"\x00" * 23  # 校验只扫 APP_DESC 魔数，不解析头部
+    desc = (
+        b"\x32\x54\xcd\xab"            # ESP_APP_DESC_MAGIC（小端 0xABCD5432）
+        + b"\x00" * 12                 # secure_version + reserv1[2]
+        + version.encode("utf-8").ljust(32, b"\x00")  # version[32]
+    )
+    return header + desc + b"\x00" * 256
+
+
+def test_read_image_version_extracts_embedded_version():
+    assert PUBLISH.read_image_version(_fake_image("v1.10.18")) == "v1.10.18"
+    assert PUBLISH.read_image_version(_fake_image("v2.0.1")) == "v2.0.1"
+    # 无 APP_DESC 魔数 / 版本字段非法 → 拒绝
+    assert PUBLISH.read_image_version(b"\x00" * 4096) is None
+    assert PUBLISH.read_image_version(_fake_image("not-a-version")) is None
+
+
 def test_read_build_version_parses_current_format():
     text = '#define MUS4_FIRMWARE_NAME "MUS4"\n#define MUS4_FIRMWARE_VERSION "v1.10.18"\n'
     assert PUBLISH.read_build_version(text) == "v1.10.18"
@@ -91,6 +110,8 @@ def test_dry_run_publishes_prerelease_from_tony_without_network(tmp_path, capsys
     build_info.write_text('#define MUS4_FIRMWARE_VERSION "v1.10.18"\n', encoding="utf-8")
     changelog = tmp_path / "CHANGELOG.md"
     changelog.write_text("# CHANGELOG.md\n\n## 2026-11-29 v1.10.18\n\n- feat(ota): 一键更新\n", encoding="utf-8")
+    asset = tmp_path / "MUS4_FW.ino.bin"
+    asset.write_bytes(_fake_image("v1.10.18"))
     runner = _FakeRunner(
         [
             (("git", "rev-parse"), _result(stdout="Tony\n")),
@@ -99,7 +120,7 @@ def test_dry_run_publishes_prerelease_from_tony_without_network(tmp_path, capsys
     )
 
     code = PUBLISH.publish(
-        ["--skip-build", "--dry-run", "--asset", str(SCRIPT_PATH)],  # 用任意存在文件顶替 bin
+        ["--skip-build", "--dry-run", "--asset", str(asset)],
         runner=runner,
         build_info_path=build_info,
         changelog_path=changelog,
@@ -114,6 +135,43 @@ def test_dry_run_publishes_prerelease_from_tony_without_network(tmp_path, capsys
     assert "--target Tony" in create_line
     assert "--repo DonkeyDrift/Firmware" in create_line
     assert "feat(ota)" in create_line  # CHANGELOG 小节作为 release notes 传入
+
+
+def test_skip_build_rejects_stale_asset(tmp_path, capsys):
+    build_info = tmp_path / "BuildInfo.h"
+    build_info.write_text('#define MUS4_FIRMWARE_VERSION "v1.10.18"\n', encoding="utf-8")
+    stale = tmp_path / "stale.bin"
+    stale.write_bytes(_fake_image("v1.10.17"))
+    runner = _FakeRunner([(("git", "rev-parse"), _result(stdout="Tony\n"))])
+
+    code = PUBLISH.publish(
+        ["--skip-build", "--dry-run", "--asset", str(stale)],
+        runner=runner,
+        build_info_path=build_info,
+        changelog_path=tmp_path / "CHANGELOG.md",
+    )
+    assert code == 2
+    assert not any(call[:3] == ["gh", "release", "create"] for call in runner.calls)
+    out = capsys.readouterr().err
+    assert "embeds version v1.10.17 but BuildInfo.h is v1.10.18" in out
+
+
+def test_skip_build_rejects_foreign_asset_without_app_desc(tmp_path, capsys):
+    build_info = tmp_path / "BuildInfo.h"
+    build_info.write_text('#define MUS4_FIRMWARE_VERSION "v1.10.18"\n', encoding="utf-8")
+    foreign = tmp_path / "arbitrary.bin"
+    foreign.write_bytes(b"MZ this is not an ESP32 image" + b"\x00" * 512)
+    runner = _FakeRunner([(("git", "rev-parse"), _result(stdout="Tony\n"))])
+
+    code = PUBLISH.publish(
+        ["--skip-build", "--dry-run", "--asset", str(foreign)],
+        runner=runner,
+        build_info_path=build_info,
+        changelog_path=tmp_path / "CHANGELOG.md",
+    )
+    assert code == 2
+    assert not any(call[:3] == ["gh", "release", "create"] for call in runner.calls)
+    assert "no readable embedded firmware version" in capsys.readouterr().err
 
 
 def test_publish_refuses_non_release_branch(tmp_path):
@@ -133,6 +191,8 @@ def test_publish_refuses_non_release_branch(tmp_path):
 def test_publish_refuses_existing_release(tmp_path):
     build_info = tmp_path / "BuildInfo.h"
     build_info.write_text('#define MUS4_FIRMWARE_VERSION "v1.10.18"\n', encoding="utf-8")
+    asset = tmp_path / "MUS4_FW.ino.bin"
+    asset.write_bytes(_fake_image("v1.10.18"))
     runner = _FakeRunner(
         [
             (("git", "rev-parse"), _result(stdout="Tony\n")),
@@ -140,7 +200,7 @@ def test_publish_refuses_existing_release(tmp_path):
         ]
     )
     code = PUBLISH.publish(
-        ["--skip-build", "--dry-run", "--asset", str(SCRIPT_PATH)],
+        ["--skip-build", "--dry-run", "--asset", str(asset)],
         runner=runner,
         build_info_path=build_info,
         changelog_path=tmp_path / "CHANGELOG.md",

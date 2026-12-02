@@ -74,9 +74,12 @@ def test_updater_yields_to_manual_ota_and_park_guard():
     assert "stopLedOtaGlitch()" in source
     assert "otaRuntime.parkGuardActive = false" in source
     # 手动优先：让位钩子清目标与待装标志，中止标志被 worker 消费（不残留误中止后续下载）
-    assert "void noteManualOverride()" in source
+    assert "bool noteManualOverride()" in source
     assert "pendingFlagClear();" in source
     assert "if (s_abortRequested) s_abortRequested = false;" in source
+    # 下载目标在状态锁内快照，noteManualOverride 清目标与 worker 读取互斥（Issue #238）
+    assert "takeDownloadTargetSnapshot" in source
+    assert "manual override refused: background download still running" in source
 
 
 def test_dev_mode_open_window_does_not_block_background_download():
@@ -119,8 +122,10 @@ def test_web_console_update_api_registered_and_install_restarts():
     assert "NACK:NO_STAGED_UPDATE" in install_body
     assert "forceWifiOtaParkLocked()" in install_body
     assert "ESP.restart();" in install_body
-    # 手动 OTA 上传与手动切槽都先让一键更新让位
+    # 手动 OTA 上传与手动切槽都先让一键更新让位；worker 不让位时拒绝（409/OTA_BUSY）
     assert source.count("mus4update::noteManualOverride()") >= 2
+    assert source.count("if (!mus4update::noteManualOverride())") >= 2
+    assert source.count("NACK:OTA_BUSY") >= 2
 
 
 def test_channel_set_requires_auth_before_nvs_write():

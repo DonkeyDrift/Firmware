@@ -85,8 +85,9 @@ void runFirmwareUpdateJob();
 bool consumePendingBootInstall();
 
 /// 手动 OTA 上传开始 / 手动切槽前的让位钩子：通知后台下载干净中止（手动
-/// 优先），并清除 staged 状态与 NVS 待装标志。当前正在下载时最多等待 2s。
-void noteManualOverride();
+/// 优先），并清除 staged 状态与 NVS 待装标志。当前正在下载时最多等待 2s；
+/// worker 未让出则返回 false（调用方应拒绝手动操作），成功让位返回 true。
+bool noteManualOverride();
 
 }  // namespace mus4update
 
@@ -105,7 +106,7 @@ inline bool applyStagedFirmwareInstall() { return false; }
 inline void updateFirmwareUpdater() {}
 inline void runFirmwareUpdateJob() {}
 inline bool consumePendingBootInstall() { return false; }
-inline void noteManualOverride() {}
+inline bool noteManualOverride() { return true; }
 
 }  // namespace mus4update
 

@@ -61,6 +61,13 @@ def test_update_abort_happens_after_auth_check():
     assert body.index("isWifiWebUpdateAuthOk()") < body.index("s_wifiWebUpdateStarted = true")
 
 
+def test_update_channel_set_requires_authentication():
+    body = _function_body(WEB_SERVER_CPP, r"static void handleWifiWebUpdateChannelSet\(\)")
+    assert "isWifiWebUpdateAuthOk()" in body
+    assert 'wifiWebServer.send(401, "text/plain", "NACK:AUTH_REQUIRED\\n")' in body
+    assert body.index("isWifiWebUpdateAuthOk()") < body.index("saveUpdateChannelPreference")
+
+
 # --- OTA 上传 abort / 空闲超时兜底 ---
 
 def test_upload_handler_cleans_up_on_aborted():

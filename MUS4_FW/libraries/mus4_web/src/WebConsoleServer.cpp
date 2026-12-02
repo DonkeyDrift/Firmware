@@ -1806,6 +1806,11 @@ static void handleWifiWebUpdateChannelSet()
 {
     unsigned long startedMs = millis();
     sendWifiWebApiHeaders();
+    if (!isWifiWebUpdateAuthOk()) {
+        wifiWebServer.send(401, "text/plain", "NACK:AUTH_REQUIRED\n");
+        recordWifiWebHandlerDt(startedMs, wifiWebHttpMaxDtMs);
+        return;
+    }
     if (!wifiWebServer.hasArg("channel")) {
         wifiWebServer.send(400, "application/json", "{\"error\":\"invalid_value\"}");
         recordWifiWebHandlerDt(startedMs, wifiWebHttpMaxDtMs);

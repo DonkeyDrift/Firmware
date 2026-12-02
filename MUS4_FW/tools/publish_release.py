@@ -44,6 +44,10 @@ STABLE_BRANCH = "main"       # stable（GitHub latest）来源分支
 _BUILD_VERSION_RE = re.compile(r'#define MUS4_FIRMWARE_VERSION\s+"([^"]+)"')
 _VERSION_TAG_RE = re.compile(r"^v\d+\.\d+\.\d+$")
 _CHANGELOG_HEADING_RE = re.compile(r"^## .*? (v\d+\.\d+\.\d+)\s*$", re.MULTILINE)
+# esp_app_desc_t 的魔数（小端 0xABCD5432），其后 +16 字节起是 version[32]。
+_APP_DESC_MAGIC = b"\x32\x54\xcd\xab"
+_APP_DESC_VERSION_OFFSET = 16
+_APP_DESC_VERSION_LEN = 32
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -56,6 +60,24 @@ def read_build_version(build_info_text: str) -> str:
     version = match.group(1).strip()
     if not _VERSION_TAG_RE.match(version):
         raise SystemExit("error: MUS4_FIRMWARE_VERSION %r is not a vX.Y.Z tag" % version)
+    return version
+
+
+def read_image_version(image_bytes: bytes) -> Optional[str]:
+    """Extract the embedded firmware version from an ESP32 app image.
+
+    Scans for the esp_app_desc_t magic word and reads the version[32] field
+    that follows the 16-byte header (magic + secure_version + reserv1).  The
+    linker keeps exactly one app descriptor per image.  Returns None when the
+    magic is absent or the version field is not a printable vX.Y.Z tag.
+    """
+    index = image_bytes.find(_APP_DESC_MAGIC)
+    if index < 0:
+        return None
+    field = image_bytes[index + _APP_DESC_VERSION_OFFSET : index + _APP_DESC_VERSION_OFFSET + _APP_DESC_VERSION_LEN]
+    version = field.split(b"\x00", 1)[0].decode("utf-8", "replace").strip()
+    if not _VERSION_TAG_RE.match(version):
+        return None
     return version
 
 
@@ -172,6 +194,30 @@ def publish(
     if not asset.is_file():
         print("error: firmware binary not found: %s (run arduino-cli.py -c first)" % asset, file=sys.stderr)
         return 2
+
+    if args.skip_build:
+        # 跳过构建时必须验证资产与当前 BuildInfo 的构建身份一致（Issue #239）：
+        # 陈旧残留或任意文件不得以当前版本 tag 发布，否则 Release/OTA 内容与版本不符。
+        try:
+            image_bytes = asset.read_bytes()
+        except OSError as exc:
+            print("error: cannot read %s: %s" % (asset, exc), file=sys.stderr)
+            return 2
+        image_version = read_image_version(image_bytes)
+        if image_version is None:
+            print(
+                "error: %s has no readable embedded firmware version; refusing to publish a stale or foreign asset"
+                % asset,
+                file=sys.stderr,
+            )
+            return 2
+        if image_version != version:
+            print(
+                "error: %s embeds version %s but BuildInfo.h is %s; rebuild or pass the matching asset"
+                % (asset, image_version, version),
+                file=sys.stderr,
+            )
+            return 2
 
     tag_result = _run(["gh", "release", "view", version, "--repo", args.repo], runner=runner)
     if tag_result.returncode == 0:

@@ -28,6 +28,9 @@ def test_updater_stages_with_seed_semantics_and_pending_flag():
     # NVS 待装标志（namespace "mus4"，与固件其它偏好转key风格一致）
     assert '"upd_pending"' in source
     assert '"upd_pending_tag"' in source
+    assert '"upd_pending_slot"' in source
+    assert '"upd_pending_size"' in source
+    assert '"upd_pending_sha"' in source
     assert '"upd_channel"' in source
     # 摘要校验：digest 存在即强制校验，格式不符拒绝下载
     assert 'target.digest.startsWith(prefix)' in source
@@ -104,6 +107,30 @@ def test_boot_applies_staged_install_before_partition_cleanup():
     consume_at = sketch.index("mus4update::consumePendingBootInstall()")
     restart_at = sketch.index("ESP.restart();", consume_at)
     assert restart_at - consume_at < 200
+
+
+def test_boot_install_binds_pending_flag_to_slot_identity():
+    source = UPDATER_CPP.read_text(encoding="utf-8")
+    # 待装标志记录槽位标签/镜像大小/SHA-256，消费时逐项校验（Issue #235）
+    assert "PendingInstallInfo" in source
+    assert "sha256OfSlot" in source
+    consume_at = source.index("bool consumePendingBootInstall()")
+    consume_body = source[consume_at:consume_at + 3200]
+    # 槽位标签不匹配（含旧版残留标志）→ 清标志不切槽
+    assert "strcmp(next->label, pending.slot)" in consume_body
+    assert "pending slot" in consume_body
+    # 镜像大小越界/摘要缺失 → 清标志不切槽
+    assert "pending.imageSize == 0 || pending.imageSize > next->size" in consume_body
+    # 摘要与槽位实际内容不符 → 清标志不切槽
+    assert "sha256OfSlot(next, pending.imageSize, slotSha)" in consume_body
+    assert "slot digest mismatch" in consume_body
+    # 校验次序：身份校验全部在版本比较与切槽之前
+    assert consume_body.index("strcmp(next->label, pending.slot)") < consume_body.index("semverGreater")
+    assert consume_body.index("sha256OfSlot") < consume_body.index("esp_ota_set_boot_partition")
+    # staged 恢复路径同款身份校验（查新恢复内存态前不得放行被覆盖的槽位）
+    restore_at = source.index("bool restoreStagedFromNvs()")
+    restore_body = source[restore_at:restore_at + 1600]
+    assert "sha256OfSlot(next, pending.imageSize, slotSha)" in restore_body
 
 
 def test_web_console_update_api_registered_and_install_restarts():

@@ -160,12 +160,36 @@ void setPercent(uint8_t pct)
 }
 
 // ── NVS（namespace "mus4"，局部 Preferences 实例，照 MutePreference 模式）──
-void pendingFlagSet(const char* tag)
+static void sha256ToHex(const unsigned char digest[32], char out[65])
+{
+    static const char kHexDigits[] = "0123456789abcdef";
+    for (int i = 0; i < 32; i++) {
+        out[i * 2] = kHexDigits[digest[i] >> 4];
+        out[i * 2 + 1] = kHexDigits[digest[i] & 0x0F];
+    }
+    out[64] = '\0';
+}
+
+// 待装标志的完整身份：目标槽位标签 + 暂存镜像大小 + SHA-256。
+// 开机自动安装逐项校验后才允许切槽（Issue #235）。
+struct PendingInstallInfo {
+    char tag[24] = "";
+    char slot[16] = "";
+    uint32_t imageSize = 0;
+    char shaHex[65] = "";
+};
+
+void pendingFlagSet(const char* tag, const char* slotLabel, uint32_t imageSize, const unsigned char sha256[32])
 {
     Preferences prefs;
     if (!prefs.begin("mus4", false)) return;
     prefs.putUChar("upd_pending", 1);
     prefs.putString("upd_pending_tag", tag);
+    prefs.putString("upd_pending_slot", slotLabel);
+    prefs.putUInt("upd_pending_size", imageSize);
+    char hex[65];
+    sha256ToHex(sha256, hex);
+    prefs.putString("upd_pending_sha", hex);
     prefs.end();
 }
 
@@ -175,17 +199,22 @@ void pendingFlagClear()
     if (!prefs.begin("mus4", false)) return;
     prefs.putUChar("upd_pending", 0);
     prefs.remove("upd_pending_tag");
+    prefs.remove("upd_pending_slot");
+    prefs.remove("upd_pending_size");
+    prefs.remove("upd_pending_sha");
     prefs.end();
 }
 
-bool pendingFlagGet(char* tagOut, size_t cap)
+bool pendingFlagGet(PendingInstallInfo& out)
 {
     Preferences prefs;
     if (!prefs.begin("mus4", true)) return false;
     bool pending = prefs.getUChar("upd_pending", 0) != 0;
-    if (pending && tagOut != nullptr) {
-        String tag = prefs.getString("upd_pending_tag", "");
-        strlcpy(tagOut, tag.c_str(), cap);
+    if (pending) {
+        strlcpy(out.tag, prefs.getString("upd_pending_tag", "").c_str(), sizeof(out.tag));
+        strlcpy(out.slot, prefs.getString("upd_pending_slot", "").c_str(), sizeof(out.slot));
+        out.imageSize = prefs.getUInt("upd_pending_size", 0);
+        strlcpy(out.shaHex, prefs.getString("upd_pending_sha", "").c_str(), sizeof(out.shaHex));
     }
     prefs.end();
     return pending;
@@ -540,6 +569,36 @@ bool stagedSlotImageValid(const esp_partition_t* next, esp_ota_img_states_t* sta
     return magic == kAppImageMagic;
 }
 
+// 计算 OTA 槽位前 imageSize 字节的 SHA-256（小写十六进制）。开机自动安装用
+// 它校验槽位镜像与待装标志记录的身份一致；读取失败返回 false（Issue #235）。
+static bool sha256OfSlot(const esp_partition_t* part, uint32_t imageSize, char hexOut[65])
+{
+    mbedtls_sha256_context sha;
+    mbedtls_sha256_init(&sha);
+    mbedtls_sha256_starts(&sha, 0);
+    uint8_t buf[1024];
+    uint32_t remaining = imageSize;
+    uint32_t off = 0;
+    bool ok = true;
+    while (remaining > 0) {
+        size_t chunk = remaining > sizeof(buf) ? sizeof(buf) : (size_t)remaining;
+        if (esp_partition_read(part, off, buf, chunk) != ESP_OK) {
+            ok = false;
+            break;
+        }
+        mbedtls_sha256_update(&sha, buf, chunk);
+        off += (uint32_t)chunk;
+        remaining -= (uint32_t)chunk;
+    }
+    if (ok) {
+        unsigned char digest[32];
+        mbedtls_sha256_finish(&sha, digest);
+        sha256ToHex(digest, hexOut);
+    }
+    mbedtls_sha256_free(&sha);
+    return ok;
+}
+
 // ── 网络动作（只在 worker 上下文执行）──────────────────────────────────────
 enum FetchOutcome {
     FETCH_OK = 0,
@@ -642,20 +701,31 @@ FetchOutcome fetchReleaseInfo(bool beta, ReleaseInfo& out, bool& foundAny, int* 
 /// 返回 true 表示状态已恢复为 STAGED。
 bool restoreStagedFromNvs()
 {
-    char pendingTag[24] = "";
-    if (!pendingFlagGet(pendingTag, sizeof(pendingTag))) return false;
+    PendingInstallInfo pending;
+    if (!pendingFlagGet(pending)) return false;
     const esp_partition_t* next = stagedTargetPartition();
     if (next == nullptr || !stagedSlotImageValid(next)) {
         pendingFlagClear(); // 槽位已失效（如被手动 OTA 覆盖）：标志作废
         return false;
     }
-    if (!semverGreater(pendingTag, MUS4_FIRMWARE_VERSION)) {
+    // 与开机自动安装同款身份校验：槽位标签 + 镜像摘要任一不符即作废（Issue #235）
+    if (pending.slot[0] == '\0' || strcmp(next->label, pending.slot) != 0) {
+        pendingFlagClear();
+        return false;
+    }
+    char slotSha[65];
+    if (pending.imageSize == 0 || pending.imageSize > next->size || pending.shaHex[0] == '\0' ||
+        !sha256OfSlot(next, pending.imageSize, slotSha) || strcmp(slotSha, pending.shaHex) != 0) {
+        pendingFlagClear();
+        return false;
+    }
+    if (!semverGreater(pending.tag, MUS4_FIRMWARE_VERSION)) {
         // 暂存版本不比当前新（例如手动刷入更新固件后标志残留）：作废
         pendingFlagClear();
         return false;
     }
     stateLock();
-    strlcpy(s_stagedTag, pendingTag, sizeof(s_stagedTag));
+    strlcpy(s_stagedTag, pending.tag, sizeof(s_stagedTag));
     s_state = UPD_STAGED;
     stateUnlock();
     return true;
@@ -876,19 +946,22 @@ StageOutcome downloadAndStageImage(const ReleaseInfo& target)
                         errMsg = String("size mismatch: got ") + written + ", expected " + total;
                     }
 
+                    // 流式下载全程算 SHA-256：成功路径既用于 release digest 校验，
+                    // 也随待装标志记录槽位镜像身份（Issue #235）。
+                    unsigned char computedSha[32] = {0};
+                    if (!aborted && errMsg.length() == 0) {
+                        mbedtls_sha256_finish(&sha, computedSha);
+                    }
+
                     if (!aborted && errMsg.length() == 0 && !target.digest.isEmpty()) {
                         // 仅接受 "sha256:<hex>" 形式（gym-donkeycar 同约定），不匹配即拒绝
                         const String prefix = "sha256:";
                         if (target.digest.length() == prefix.length() + 64 &&
                             target.digest.startsWith(prefix)) {
-                            unsigned char computed[32];
-                            mbedtls_sha256_finish(&sha, computed);
-                            String hex = target.digest.substring(prefix.length());
-                            static const char kHexDigits[] = "0123456789abcdef";
-                            for (int i = 0; i < 32 && errMsg.length() == 0; i++) {
-                                char hi = kHexDigits[computed[i] >> 4];
-                                char lo = kHexDigits[computed[i] & 0x0F];
-                                if (hi != (char)tolower(hex[i * 2]) || lo != (char)tolower(hex[i * 2 + 1])) {
+                            char hex[65];
+                            sha256ToHex(computedSha, hex);
+                            for (int i = 0; i < 64 && errMsg.length() == 0; i++) {
+                                if (hex[i] != (char)tolower(target.digest[prefix.length() + i])) {
                                     errMsg = "sha256 mismatch (release digest)";
                                 }
                             }
@@ -920,7 +993,7 @@ StageOutcome downloadAndStageImage(const ReleaseInfo& target)
                                 mus4Logf("ota", "staged %s to %s (seed mode), waiting for install",
                                          target.tag.c_str(), next->label);
                             }
-                            pendingFlagSet(target.tag.c_str());
+                            pendingFlagSet(target.tag.c_str(), next->label, (uint32_t)written, computedSha);
                             stateLock();
                             strlcpy(s_stagedTag, target.tag.c_str(), sizeof(s_stagedTag));
                             s_state = UPD_STAGED;
@@ -1076,7 +1149,8 @@ void requestFirmwareUpdateCheck()
 bool hasStagedFirmwareUpdate()
 {
     if (currentState() == UPD_STAGED) return true;
-    return pendingFlagGet(nullptr, 0);
+    PendingInstallInfo info;
+    return pendingFlagGet(info);
 }
 
 bool applyStagedFirmwareInstall()
@@ -1132,8 +1206,8 @@ void updateFirmwareUpdater()
 
 bool consumePendingBootInstall()
 {
-    char tag[24] = "";
-    if (!pendingFlagGet(tag, sizeof(tag))) return false;
+    PendingInstallInfo pending;
+    if (!pendingFlagGet(pending)) return false;
     const esp_partition_t* next = stagedTargetPartition();
     if (next == nullptr) {
         pendingFlagClear();
@@ -1146,7 +1220,32 @@ bool consumePendingBootInstall()
         pendingFlagClear();
         return false;
     }
-    if (!semverGreater(tag, MUS4_FIRMWARE_VERSION)) {
+    // 待装标志绑定槽位身份与镜像摘要（Issue #235）：身份缺失（旧版残留标志）
+    // 或与对面槽现状不符（槽位被其它刷写路径覆盖）一律作废，不切槽。
+    if (pending.slot[0] == '\0' || strcmp(next->label, pending.slot) != 0) {
+        mus4Logf("ota", "auto-install: pending slot '%s' != %s, flag cleared",
+                 pending.slot, next->label);
+        pendingFlagClear();
+        return false;
+    }
+    if (pending.imageSize == 0 || pending.imageSize > next->size || pending.shaHex[0] == '\0') {
+        mus4Logf("ota", "auto-install: pending image identity missing/invalid (size=%u), flag cleared",
+                 (unsigned)pending.imageSize);
+        pendingFlagClear();
+        return false;
+    }
+    char slotSha[65];
+    if (!sha256OfSlot(next, pending.imageSize, slotSha)) {
+        mus4Logf("ota", "auto-install: slot hash failed, flag cleared");
+        pendingFlagClear();
+        return false;
+    }
+    if (strcmp(slotSha, pending.shaHex) != 0) {
+        mus4Logf("ota", "auto-install: slot digest mismatch (slot was overwritten), flag cleared");
+        pendingFlagClear();
+        return false;
+    }
+    if (!semverGreater(pending.tag, MUS4_FIRMWARE_VERSION)) {
         // 暂存版本不比当前新（如手动刷过更新固件）：标志作废，照常启动
         pendingFlagClear();
         return false;
@@ -1158,7 +1257,7 @@ bool consumePendingBootInstall()
     }
     pendingFlagClear(); // 标志消费掉：新固件启动后不再重复切换
     mus4Logf("ota", "auto-install: boot flag -> %s (staged %s), restarting once",
-             next->label, tag);
+             next->label, pending.tag);
     return true;
 }
 

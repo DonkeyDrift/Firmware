@@ -79,6 +79,16 @@ def test_updater_yields_to_manual_ota_and_park_guard():
     assert "if (s_abortRequested) s_abortRequested = false;" in source
 
 
+def test_dev_mode_open_window_does_not_block_background_download():
+    source = UPDATER_CPP.read_text(encoding="utf-8")
+    # DEV 模式常驻 OTA 窗口只是「开放/监听」，不应占住下载互斥；
+    # 互斥只看真实上传（inProgress）与非 DEV 的普通手动窗口（Issue #236）
+    assert "otaRuntime.inProgress || (otaRuntime.windowOpen && !wifiRuntime.devModeEnabled)" in source
+    assert "extern WifiRuntimeState wifiRuntime" in source
+    # 与真实 OTA 上传的互斥由下载循环内的 inProgress 检查兜底
+    assert source.count("if (otaRuntime.inProgress) {") >= 1
+
+
 def test_boot_applies_staged_install_before_partition_cleanup():
     sketch = SKETCH.read_text(encoding="utf-8")
     assert "#include \"FirmwareUpdater.h\"" in sketch

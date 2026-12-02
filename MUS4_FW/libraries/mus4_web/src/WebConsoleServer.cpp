@@ -1672,8 +1672,13 @@ static void handleWifiWebSwitchSlot()
         recordWifiWebHandlerDt(startedMs, wifiWebHttpMaxDtMs);
         return;
     }
-    // 手动切槽优先：让后台一键更新干净让位（中止下载/清暂存与待装标志）
-    mus4update::noteManualOverride();
+    // 手动切槽优先：让后台一键更新干净让位（中止下载/清暂存与待装标志）；
+    // worker 未让出时拒绝切槽，避免切进正在被后台下载覆盖的槽位（Issue #238）
+    if (!mus4update::noteManualOverride()) {
+        wifiWebServer.send(409, "text/plain", "NACK:OTA_BUSY\n");
+        recordWifiWebHandlerDt(startedMs, wifiWebHttpMaxDtMs);
+        return;
+    }
     const esp_partition_t* other = otherOtaAppPartition();
     String kind = identifyOtaPartitionKind(other); // 切换前实时扫，不用缓存
     s_otherSlotKindCached = false;                 // 扫描结果可能比缓存新，顺手失效
@@ -1887,12 +1892,17 @@ static void handleWifiWebUpdateUpload()
             mus4LogLine("ota", "http update rejected: auth required");
             return;
         }
-        // 鉴权通过才计为一次真实上传：POST 完成处理器据此拒绝空 POST 重启。
+        // 手动 OTA 优先：后台一键更新若有下载/暂存，先干净让位（最多等 2s）。
+        // 手动上传会改写对面槽位，staged 镜像与 NVS 待装标志一并作废；
+        // worker 未让出时拒绝本次上传（后台下载仍在写对面槽位，Issue #238）。
+        if (!mus4update::noteManualOverride()) {
+            wifiWebUpdateErrorMsg = "NACK:OTA_BUSY";
+            mus4LogLine("ota", "http update rejected: background download still running");
+            return;
+        }
+        // 鉴权通过且让位成功才计为一次真实上传：POST 完成处理器据此拒绝空 POST 重启。
         s_wifiWebUpdateStarted = true;
         s_lastOtaActivityMs = millis();
-        // 手动 OTA 优先：后台一键更新若有下载/暂存，先干净让位（最多等 2s）。
-        // 手动上传会改写对面槽位，staged 镜像与 NVS 待装标志一并作废。
-        mus4update::noteManualOverride();
         // 补种模式（?boot=0）：镜像写入对面槽位但不切换启动、不重启
         s_otaSeedNoBoot = wifiWebServer.hasArg("boot") && wifiWebServer.arg("boot") == "0";
         // 上传会改写对面槽位内容，槽位身份缓存作废

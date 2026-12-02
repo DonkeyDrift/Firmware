@@ -745,6 +745,17 @@ void doCheck()
 /// 下载结果分类：DONE=已暂存；BUSY=槽位/窗口忙（不退避，下轮重试）；FAILED=失败（退避）。
 enum StageOutcome { STAGE_DONE = 0, STAGE_BUSY, STAGE_FAILED };
 
+// 在状态锁内快照下载目标。noteManualOverride 会清 g_hasTarget/g_target，
+// worker 必须在锁内取副本，避免下载期间引用的 String 被并发清空（Issue #238）。
+static bool takeDownloadTargetSnapshot(ReleaseInfo& out)
+{
+    stateLock();
+    bool ok = g_hasTarget;
+    if (ok) out = g_target;
+    stateUnlock();
+    return ok;
+}
+
 StageOutcome downloadAndStageImage(const ReleaseInfo& target)
 {
     const esp_partition_t* running = esp_ota_get_running_partition();
@@ -953,8 +964,9 @@ void runUpdateJobOnce()
 {
     if (s_abortRequested) s_abortRequested = false;
     doCheck();
-    if (g_hasTarget && currentState() == UPD_AVAILABLE) {
-        StageOutcome outcome = downloadAndStageImage(g_target);
+    ReleaseInfo target;
+    if (takeDownloadTargetSnapshot(target) && currentState() == UPD_AVAILABLE) {
+        StageOutcome outcome = downloadAndStageImage(target);
         if (outcome == STAGE_FAILED) {
             // 失败退避后重查重下；AVAILABLE 状态保留，用户也可手动「立即检查」
             s_lastCheckMs = millis();
@@ -975,8 +987,9 @@ void firmwareUpdateTask(void*)
             runUpdateJobOnce();
             continue;
         }
-        if (g_hasTarget && currentState() == UPD_AVAILABLE) {
-            StageOutcome outcome = downloadAndStageImage(g_target);
+        ReleaseInfo target;
+        if (takeDownloadTargetSnapshot(target) && currentState() == UPD_AVAILABLE) {
+            StageOutcome outcome = downloadAndStageImage(target);
             if (outcome == STAGE_FAILED) {
                 s_lastCheckMs = millis();
                 bumpBackoff();
@@ -1144,14 +1157,20 @@ bool consumePendingBootInstall()
     return true;
 }
 
-void noteManualOverride()
+bool noteManualOverride()
 {
     // 后台下载让位：手动 OTA / 手动切槽优先。下载中置中止标志并最多等 2s。
+    // 超时后 worker 仍在下（如 Flash 写卡死）则拒绝手动操作并保持 g_target
+    // 原样——绝不清空 worker 仍在使用的目标引用（Issue #238）。
     if (currentState() == UPD_DOWNLOADING) {
         s_abortRequested = true;
         unsigned long waitStart = millis();
         while (currentState() == UPD_DOWNLOADING && millis() - waitStart < kOverrideWaitMs) {
             vTaskDelay(pdMS_TO_TICKS(10));
+        }
+        if (currentState() == UPD_DOWNLOADING) {
+            mus4LogLine("ota", "manual override refused: background download still running");
+            return false;
         }
     }
     stateLock();
@@ -1165,6 +1184,7 @@ void noteManualOverride()
     }
     stateUnlock();
     pendingFlagClear(); // 手动镜像优先，清掉待装标志
+    return true;
 }
 
 }  // namespace mus4update

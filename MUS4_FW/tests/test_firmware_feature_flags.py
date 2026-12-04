@@ -295,7 +295,7 @@ def test_firmware_version_is_current_and_changelog_is_ordered():
     build_info = BUILD_INFO.read_text(encoding="utf-8")
     changelog = CHANGELOG.read_text(encoding="utf-8")
 
-    assert '#define MUS4_FIRMWARE_VERSION "v1.10.33"' in build_info
+    assert '#define MUS4_FIRMWARE_VERSION "v1.10.34"' in build_info
     assert "v1.10.21" in changelog
     assert "v1.10.22" in changelog
     assert "v1.10.23" in changelog
@@ -5706,6 +5706,9 @@ def test_web_console_header_entry_buttons():
     assert '/api/status' in assets
     assert 'host_ip=' in assets
     assert '192.168.3.41' in assets  # fallback IP
+    assert 'http://tony007.local:8090/launch/drive' in assets
+    assert 'rel="noopener noreferrer"' in assets
+    assert "enterDonkeyDrifterBtn').href='http://'+_launcherIp" not in assets
     assert ':8090/' in assets  # launcher port
 
     # i18n 中英词条齐全（v1.7.70 "进入"→"打开" / Enter→Open）
@@ -5832,7 +5835,7 @@ def test_web_console_header_entry_buttons():
     # v1.7.62：enterDonkeyDrifter 改用 #drive hash（与"打开 Donkey"同路径，避免 Safari 问题）
     # v1.8.8：改回 /launch/drive 直达启动中转页，不再渲染 Donkey 菜单页（Issue #103）；
     # Safari 历史问题经 LAUNCH_DRIVE_HTML 轮询重定向后已消除
-    assert assets.count(':8090/launch/drive') == 2  # 静态初值 + _applyLauncherStatus 动态改写
+    assert assets.count(':8090/launch/drive') == 1  # 静态 mDNS 初值；不再按 host_ip 动态改写
     assert ':8090/#drive' not in assets
     assert 'enterDonkeyLauncher' not in assets
     assert 'enterDonkeyDrifter()' not in assets

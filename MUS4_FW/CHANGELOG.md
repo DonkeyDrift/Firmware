@@ -1,3 +1,11 @@
+## 2026-12-04 v1.10.34
+
+- fix(web): DC 的 Donkey / DonkeyDrifter 入口改用稳定 mDNS 主机名 + noreferrer（Issue #252 续）
+  - `libraries/mus4_web/src/WebConsoleAssets.h` / `webui/index.html` / `webui/app.js`：入口 href 从硬编码 `192.168.3.41` 改为 `http://tony007.local:8090/` 与 `http://tony007.local:8090/launch/drive`，并加 `rel="noopener noreferrer"` 让浏览器不发送跨站 Referer；移除 `_applyLauncherStatus` 对这两个按钮 href 的 host_ip 覆写（host_ip 仍用于 Network 卡片/其他入口）。
+  - 背景：launcher 的访问令牌 Cookie 绑定 origin（IP 变化即丢失，DC 打开 8090 会落 401）；稳定 mDNS origin + 无 Referer 的顶层导航让 Cookie 在主机 IP 变化后继续有效。
+  - 测试同步：版本断言 v1.10.34；新增 mDNS 入口、noreferrer、按钮 href 不被 host_ip 覆写断言。
+  - 验证：固件全量测试/编译/OTA 后由浏览器实测。
+
 ## 2026-12-04 v1.10.33
 
 - feat(wifi): 新增 WiFi 主机 IP 上报接口 `POST /api/hostip`（Issue #252）

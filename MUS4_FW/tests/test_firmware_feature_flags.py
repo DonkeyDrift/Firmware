@@ -295,7 +295,7 @@ def test_firmware_version_is_current_and_changelog_is_ordered():
     build_info = BUILD_INFO.read_text(encoding="utf-8")
     changelog = CHANGELOG.read_text(encoding="utf-8")
 
-    assert '#define MUS4_FIRMWARE_VERSION "v1.10.32"' in build_info
+    assert '#define MUS4_FIRMWARE_VERSION "v1.10.33"' in build_info
     assert "v1.10.21" in changelog
     assert "v1.10.22" in changelog
     assert "v1.10.23" in changelog
@@ -669,7 +669,7 @@ def test_wifi_hostip_report_endpoint():
 
     assert 'wifiWebServer.on("/api/hostip", HTTP_POST, handleWifiWebHostIpSet);' in server
     assert "static void handleWifiWebHostIpSet()" in server
-    assert 'wifiWebServer.header("X-Donkey-Hostip").length() == 0' in server
+    assert 'wifiWebServer.arg("key") != "donkey-hostip"' in server
     assert "isValidHostIpv4Text(ip)" in server
     assert "strlcpy(hostReportedIp, ip.c_str(), sizeof(hostReportedIp));" in server
     assert "hostReportedIpMs = millis();" in server

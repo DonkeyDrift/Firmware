@@ -1,7 +1,7 @@
-## 2026-12-04 v1.10.32
+## 2026-12-04 v1.10.33
 
 - feat(wifi): 新增 WiFi 主机 IP 上报接口 `POST /api/hostip`（Issue #252）
-  - `libraries/mus4_web/src/WebConsoleServer.cpp`：新增 `handleWifiWebHostIpSet`，接收 `?ip=<ipv4>`，严格校验后写入既有 `hostReportedIp`/`hostReportedIpMs`；要求 `X-Donkey-Hostip` 自定义请求头，阻止浏览器跨站表单伪造。`/api/status` 的 `host_ip`/`host_ip_age_s` 与 Serial2 HOSTIP 帧共用同一状态，DC 的 DonkeyDrifter 按钮随主机 IP 自动更新。
+  - `libraries/mus4_web/src/WebConsoleServer.cpp`：新增 `handleWifiWebHostIpSet`，接收 `?ip=<ipv4>&key=donkey-hostip`，严格校验后写入既有 `hostReportedIp`/`hostReportedIpMs`；固定 query key 作轻量门禁。`/api/status` 的 `host_ip`/`host_ip_age_s` 与 Serial2 HOSTIP 帧共用同一状态，DC 的 DonkeyDrifter 按钮随主机 IP 自动更新。
   - `tests/test_firmware_feature_flags.py`：新增接口注册、IPv4 校验、请求头门禁、ACK/NACK 契约断言；版本断言更新到 v1.10.32。
   - 设计取舍：不启用 mDNS（保留 `DISABLE_WIFI_NAME_DISCOVERY`，避免弱 Wi-Fi 下多播查询/周期重启引发 WS 断连回归）；Linux launcher 通过局域网扫描发现 ESP32 后上报，主机 IP 变化时 30 秒内自动跟随。
 

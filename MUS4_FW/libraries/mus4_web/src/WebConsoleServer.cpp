@@ -1423,7 +1423,7 @@ static void handleWifiWebHostWifiStatus()
 // 上位机通过 WiFi 上报自身当前局域网 IP（launcher HOSTIP over WiFi）。
 // 与 Serial2 的 HOSTIP|<ipv4> 帧共用 hostReportedIp/hostReportedIpMs，
 // 让 /api/status 的 host_ip 在主机的 DHCP 地址变化时自动跟随。
-// 安全：要求自定义请求头，浏览器跨站表单无法伪造；该接口只影响展示用 IP。
+// 安全：要求固定 query key（轻量门禁，避免误触发）；该接口只影响展示用 IP。
 static bool isValidHostIpv4Text(const String& value)
 {
     if (value.length() == 0 || value.length() > 15) return false;
@@ -1458,7 +1458,7 @@ static bool isValidHostIpv4Text(const String& value)
 static void handleWifiWebHostIpSet()
 {
     unsigned long startedMs = millis();
-    if (wifiWebServer.header("X-Donkey-Hostip").length() == 0)
+    if (wifiWebServer.arg("key") != "donkey-hostip")
     {
         sendWifiWebApiHeaders();
         wifiWebServer.send(403, "text/plain", "NACK:FORBIDDEN\n");

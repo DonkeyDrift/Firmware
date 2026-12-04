@@ -295,7 +295,7 @@ def test_firmware_version_is_current_and_changelog_is_ordered():
     build_info = BUILD_INFO.read_text(encoding="utf-8")
     changelog = CHANGELOG.read_text(encoding="utf-8")
 
-    assert '#define MUS4_FIRMWARE_VERSION "v1.10.30"' in build_info
+    assert '#define MUS4_FIRMWARE_VERSION "v1.10.34"' in build_info
     assert "v1.10.21" in changelog
     assert "v1.10.22" in changelog
     assert "v1.10.23" in changelog
@@ -655,6 +655,32 @@ def test_host_ip_report_channel():
     # v1.7.41：HOST 分页隐藏齿轮设置按钮（AP/STA 分页保留，HOST 页无网络设置）
     assert '<button id="networkGear" class="gear"' in assets
     assert "networkGear.style.display=selected==='host'?'none':''" in assets
+
+
+def test_wifi_hostip_report_endpoint():
+    """v1.10.32：新增 WiFi HOSTIP 上报接口（Issue #252）。
+
+    launcher 不接串口/USB 时，通过 HTTP POST /api/hostip?ip=<ipv4> 更新
+    hostReportedIp/hostReportedIpMs，/api/status 的 host_ip 与 Serial2
+    HOSTIP 共用；要求自定义请求头阻止浏览器跨站表单伪造。
+    """
+
+    server = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleServer.cpp").read_text(encoding="utf-8")
+
+    assert 'wifiWebServer.on("/api/hostip", HTTP_POST, handleWifiWebHostIpSet);' in server
+    assert "static void handleWifiWebHostIpSet()" in server
+    assert 'wifiWebServer.arg("key") != "donkey-hostip"' in server
+    assert "isValidHostIpv4Text(ip)" in server
+    assert "strlcpy(hostReportedIp, ip.c_str(), sizeof(hostReportedIp));" in server
+    assert "hostReportedIpMs = millis();" in server
+    assert "ACK:HOSTIP_OK" in server
+    assert "NACK:INVALID_IP" in server
+    assert "NACK:FORBIDDEN" in server
+
+    # 既有 Serial2 HOSTIP 通道保持
+    sketch = MUS4_SKETCH.read_text(encoding="utf-8")
+    assert 'strncmp(line, "HOSTIP|", 7)' in sketch
+    assert "isValidIpv4Text(line + 7)" in sketch
 
 
 def test_apply_wifi_sta_credentials_restores_ap_before_begin():
@@ -5680,6 +5706,9 @@ def test_web_console_header_entry_buttons():
     assert '/api/status' in assets
     assert 'host_ip=' in assets
     assert '192.168.3.41' in assets  # fallback IP
+    assert 'http://tony007.local:8090/launch/drive' in assets
+    assert 'rel="noopener noreferrer"' in assets
+    assert "enterDonkeyDrifterBtn').href='http://'+_launcherIp" not in assets
     assert ':8090/' in assets  # launcher port
 
     # i18n 中英词条齐全（v1.7.70 "进入"→"打开" / Enter→Open）
@@ -5806,7 +5835,7 @@ def test_web_console_header_entry_buttons():
     # v1.7.62：enterDonkeyDrifter 改用 #drive hash（与"打开 Donkey"同路径，避免 Safari 问题）
     # v1.8.8：改回 /launch/drive 直达启动中转页，不再渲染 Donkey 菜单页（Issue #103）；
     # Safari 历史问题经 LAUNCH_DRIVE_HTML 轮询重定向后已消除
-    assert assets.count(':8090/launch/drive') == 2  # 静态初值 + _applyLauncherStatus 动态改写
+    assert assets.count(':8090/launch/drive') == 1  # 静态 mDNS 初值；不再按 host_ip 动态改写
     assert ':8090/#drive' not in assets
     assert 'enterDonkeyLauncher' not in assets
     assert 'enterDonkeyDrifter()' not in assets

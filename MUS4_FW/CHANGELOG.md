@@ -1,3 +1,18 @@
+## 2026-12-04 v1.10.34
+
+- fix(web): DC 的 Donkey / DonkeyDrifter 入口改用稳定 mDNS 主机名 + noreferrer（Issue #252 续）
+  - `libraries/mus4_web/src/WebConsoleAssets.h` / `webui/index.html` / `webui/app.js`：入口 href 从硬编码 `192.168.3.41` 改为 `http://tony007.local:8090/` 与 `http://tony007.local:8090/launch/drive`，并加 `rel="noopener noreferrer"` 让浏览器不发送跨站 Referer；移除 `_applyLauncherStatus` 对这两个按钮 href 的 host_ip 覆写（host_ip 仍用于 Network 卡片/其他入口）。
+  - 背景：launcher 的访问令牌 Cookie 绑定 origin（IP 变化即丢失，DC 打开 8090 会落 401）；稳定 mDNS origin + 无 Referer 的顶层导航让 Cookie 在主机 IP 变化后继续有效。
+  - 测试同步：版本断言 v1.10.34；新增 mDNS 入口、noreferrer、按钮 href 不被 host_ip 覆写断言。
+  - 验证：固件全量测试/编译/OTA 后由浏览器实测。
+
+## 2026-12-04 v1.10.33
+
+- feat(wifi): 新增 WiFi 主机 IP 上报接口 `POST /api/hostip`（Issue #252）
+  - `libraries/mus4_web/src/WebConsoleServer.cpp`：新增 `handleWifiWebHostIpSet`，接收 `?ip=<ipv4>&key=donkey-hostip`，严格校验后写入既有 `hostReportedIp`/`hostReportedIpMs`；固定 query key 作轻量门禁。`/api/status` 的 `host_ip`/`host_ip_age_s` 与 Serial2 HOSTIP 帧共用同一状态，DC 的 DonkeyDrifter 按钮随主机 IP 自动更新。
+  - `tests/test_firmware_feature_flags.py`：新增接口注册、IPv4 校验、请求头门禁、ACK/NACK 契约断言；版本断言更新到 v1.10.32。
+  - 设计取舍：不启用 mDNS（保留 `DISABLE_WIFI_NAME_DISCOVERY`，避免弱 Wi-Fi 下多播查询/周期重启引发 WS 断连回归）；Linux launcher 通过局域网扫描发现 ESP32 后上报，主机 IP 变化时 30 秒内自动跟随。
+
 ## 2026-12-01 v1.10.30
 
 - diag(ota): 增加一次性 TCP 443/80 连通性探测（Issue #222 续）——v1.10.29 复用云端 worker 后 Web/WDT 恢复正常、worker 栈高水位 3.8KB，但 TLS 仍失败；DNS 已确认成功，需区分路由器禁止出站与 TLS/堆问题

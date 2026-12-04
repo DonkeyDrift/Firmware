@@ -1420,6 +1420,68 @@ static void handleWifiWebHostWifiStatus()
     wifiWebSendGuardedString(200, "application/json", json);
 }
 
+// 上位机通过 WiFi 上报自身当前局域网 IP（launcher HOSTIP over WiFi）。
+// 与 Serial2 的 HOSTIP|<ipv4> 帧共用 hostReportedIp/hostReportedIpMs，
+// 让 /api/status 的 host_ip 在主机的 DHCP 地址变化时自动跟随。
+// 安全：要求自定义请求头，浏览器跨站表单无法伪造；该接口只影响展示用 IP。
+static bool isValidHostIpv4Text(const String& value)
+{
+    if (value.length() == 0 || value.length() > 15) return false;
+    int octets = 0;
+    int digits = 0;
+    int number = 0;
+    for (size_t i = 0; i < value.length(); i++)
+    {
+        char c = value[i];
+        if (c >= '0' && c <= '9')
+        {
+            number = number * 10 + (c - '0');
+            if (number > 255) return false;
+            digits++;
+        }
+        else if (c == '.')
+        {
+            if (digits == 0) return false;
+            octets++;
+            if (octets >= 4) return false;
+            number = 0;
+            digits = 0;
+        }
+        else
+        {
+            return false;
+        }
+    }
+    return octets == 3 && digits > 0;
+}
+
+static void handleWifiWebHostIpSet()
+{
+    unsigned long startedMs = millis();
+    if (wifiWebServer.header("X-Donkey-Hostip").length() == 0)
+    {
+        sendWifiWebApiHeaders();
+        wifiWebServer.send(403, "text/plain", "NACK:FORBIDDEN\n");
+        recordWifiWebHandlerDt(startedMs, wifiWebCommandMaxDtMs);
+        return;
+    }
+    String ip = wifiWebServer.arg("ip");
+    ip.trim();
+    if (!isValidHostIpv4Text(ip))
+    {
+        sendWifiWebApiHeaders();
+        wifiWebServer.send(400, "text/plain", "NACK:INVALID_IP\n");
+        recordWifiWebHandlerDt(startedMs, wifiWebCommandMaxDtMs);
+        return;
+    }
+    strlcpy(hostReportedIp, ip.c_str(), sizeof(hostReportedIp));
+    hostReportedIpMs = millis();
+    appendWebLog("web", String("HOST-IP: ") + String(hostReportedIp));
+    sendWifiWebApiHeaders();
+    wifiWebSendGuardedString(200, "text/plain", "ACK:HOSTIP_OK\n");
+    recordWifiWebHandlerDt(startedMs, wifiWebCommandMaxDtMs);
+}
+
 static void handleWifiWebLog()
 {
     unsigned long startedMs = millis();
@@ -2117,6 +2179,7 @@ void setupWebConsoleServer()
     wifiWebServer.on("/api/wifi-sta/history", HTTP_GET, handleWifiWebStaHistory);
     wifiWebServer.on("/api/wifi-sta/history/delete", HTTP_POST, handleWifiWebStaHistoryDelete);
     wifiWebServer.on("/api/host-wifi-status", HTTP_GET, handleWifiWebHostWifiStatus);
+    wifiWebServer.on("/api/hostip", HTTP_POST, handleWifiWebHostIpSet);
     wifiWebServer.on("/api/judge-config", HTTP_GET, handleWifiWebJudgeConfig);
     wifiWebServer.on("/api/judge-config", HTTP_POST, handleWifiWebJudgeConfigSet);
     wifiWebServer.on("/api/judge-config/reset", HTTP_POST, handleWifiWebJudgeConfigReset);

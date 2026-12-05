@@ -1,3 +1,16 @@
+## 2026-12-05 v1.10.36
+
+- fix(web): 中点/油门上下限快捷操作固定走 `target=web`（Issue #254 根因二）
+  - `libraries/mus4_web/src/WebConsoleAssets.h` / `webui/index.html` / `webui/app.js`：新增 `sendWebCmd()`，SERVO_MID/MOTOR_MID/THROTTLE_MIN/THROTTLE_MAX 一律 POST `/api/cmd?target=web`，不再跟随 `#cmdTarget`（默认 serial）。此前这些命令被转发到 Serial2，固件不处理，表现为调了没反应。
+  - `tests/test_firmware_feature_flags.py`：新增快捷命令 target=web 断言；版本断言升至 v1.10.36。
+
+## 2026-12-05 v1.10.35
+
+- fix(web): 油门上下限滑条拖动期间不被状态回写覆盖（Issue #254）
+  - `libraries/mus4_web/src/WebConsoleAssets.h` / `webui/index.html` / `webui/app.js`：范围滑块 `input` 仅预览数字框并标记编辑状态，`change`（松手）才提交 `THROTTLE_MIN/MAX`；`updateState()` 在拖动或焦点位于滑块时跳过 `value/min/max` 回写，避免每 200ms 覆盖用户拖动值导致“拖不动”。
+  - `tests/test_firmware_feature_flags.py`：新增滑块预览/松手提交/回写锁断言；版本断言升至 v1.10.35。
+  - 说明：中点 Set 与数字输入提交路径不变；DEV/AUTH 权限语义不变。
+
 ## 2026-12-04 v1.10.34
 
 - fix(web): DC 的 Donkey / DonkeyDrifter 入口改用稳定 mDNS 主机名 + noreferrer（Issue #252 续）

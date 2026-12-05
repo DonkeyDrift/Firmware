@@ -570,14 +570,14 @@ async function pollData(){if(dataWsConnected)return;if(dataPolling)return;dataPo
 // JOYSTICK_* 两个 NACK 给具体指引；其余 NACK/JSON error 串兜底原文展示，不再静默吞掉
 function explainCommandError(text){if(!text)return '';const s=String(text).trim();if(!s)return '';if(s.includes('PARK_REQUIRED'))return t('error.parkRequired');if(s.includes('AUTH_REQUIRED')||s.includes('UNAUTHORIZED')||s.includes('auth_required'))return t('error.authRequired');if(s.includes('JOYSTICK_INVALID_RANGE'))return t('error.joystickInvalidRange');if(s.includes('JOYSTICK_SAVE_FAILED'))return t('error.joystickSaveFailed');if(s.startsWith('NACK')||s.includes('"error"'))return s;return ''}
 function showCommandError(text){const msg=explainCommandError(text);if(msg)showToast(msg,false)}
-async function setServoMid(){const sd=document.getElementById('servoDutyValue').textContent;if(sd&&sd!=='----'){cmd.value='SERVO_MID '+sd;await sendCmd()}}
-async function setMotorMid(){const ed=document.getElementById('escDutyValue').textContent;if(ed&&ed!=='----'){cmd.value='MOTOR_MID '+ed;await sendCmd()}}
+async function sendWebCmd(v){const r=await fetch('/api/cmd?target=web',{method:'POST',headers:{'Content-Type':'text/plain'},body:v});const t=await r.text();showCommandError(t);refreshStatus();setTimeout(pollLog,200)}async function setServoMid(){const sd=document.getElementById('servoDutyValue').textContent;if(sd&&sd!=='----')await sendWebCmd('SERVO_MID '+sd)}
+async function setMotorMid(){const ed=document.getElementById('escDutyValue').textContent;if(ed&&ed!=='----')await sendWebCmd('MOTOR_MID '+ed)}
 const rcRangeEditing={min:false,max:false};
 function rcThrottleRangeInput(which,el){rcRangeEditing[which]=true;const num=document.getElementById(which==='min'?'throttleMinValue':'throttleMaxValue');if(num)num.value=el.value;}
 function rcThrottleRangeCommit(which,el){if(which==='min')setThrottleMin(el.value);else setThrottleMax(el.value);setTimeout(()=>{rcRangeEditing[which]=false;},1200)}
 function rcThrottleRangeLocked(which,el){return rcRangeEditing[which]||document.activeElement===el}
-function setThrottleMin(v){cmd.value='THROTTLE_MIN '+v;sendCmd()}
-function setThrottleMax(v){cmd.value='THROTTLE_MAX '+v;sendCmd()}
+function setThrottleMin(v){sendWebCmd('THROTTLE_MIN '+v)}
+function setThrottleMax(v){sendWebCmd('THROTTLE_MAX '+v)}
 function commitThrottleLimit(el,slider,setter){const s=document.getElementById(slider);const v=parseInt(el.value,10);if(isNaN(v)){el.value=s.value;return}const c=Math.max(Number(s.min),Math.min(Number(s.max),v));el.value=c;s.value=c;window[setter](c)}
 function commitThrottleMin(el){commitThrottleLimit(el,'throttleMinSlider','setThrottleMin')}
 function commitThrottleMax(el){commitThrottleLimit(el,'throttleMaxSlider','setThrottleMax')}

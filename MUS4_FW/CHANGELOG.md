@@ -1,3 +1,9 @@
+## 2026-12-05 v1.10.36
+
+- fix(web): 中点/油门上下限快捷操作固定走 `target=web`（Issue #254 根因二）
+  - `libraries/mus4_web/src/WebConsoleAssets.h` / `webui/index.html` / `webui/app.js`：新增 `sendWebCmd()`，SERVO_MID/MOTOR_MID/THROTTLE_MIN/THROTTLE_MAX 一律 POST `/api/cmd?target=web`，不再跟随 `#cmdTarget`（默认 serial）。此前这些命令被转发到 Serial2，固件不处理，表现为调了没反应。
+  - `tests/test_firmware_feature_flags.py`：新增快捷命令 target=web 断言；版本断言升至 v1.10.36。
+
 ## 2026-12-05 v1.10.35
 
 - fix(web): 油门上下限滑条拖动期间不被状态回写覆盖（Issue #254）

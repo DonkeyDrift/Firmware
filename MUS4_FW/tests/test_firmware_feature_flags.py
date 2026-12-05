@@ -295,7 +295,7 @@ def test_firmware_version_is_current_and_changelog_is_ordered():
     build_info = BUILD_INFO.read_text(encoding="utf-8")
     changelog = CHANGELOG.read_text(encoding="utf-8")
 
-    assert '#define MUS4_FIRMWARE_VERSION "v1.10.34"' in build_info
+    assert '#define MUS4_FIRMWARE_VERSION "v1.10.35"' in build_info
     assert "v1.10.21" in changelog
     assert "v1.10.22" in changelog
     assert "v1.10.23" in changelog
@@ -624,6 +624,25 @@ def test_mode_command_channel_and_arbitration():
 
     assert r'"M%d:P%d\n"' in sketch
     assert "模式帧 (所有模式" in sketch
+
+
+def test_throttle_slider_drag_not_overwritten_by_status():
+    """v1.10.35：油门上下限滑条拖动期间不被状态回写覆盖（Issue #254）。
+
+    旧实现 oninput 立即发命令且 updateState 每 200ms 把 tl/tu 写回滑块，
+    导致拖动回弹/改不了值。新实现 input 只预览，change（松手）才提交，
+    且拖动/焦点期间不回写滑块。
+    """
+    assets = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleAssets.h").read_text(encoding="utf-8")
+    assert 'oninput="rcThrottleRangeInput(\'min\',this)"' in assets
+    assert 'onchange="rcThrottleRangeCommit(\'min\',this)"' in assets
+    assert 'oninput="rcThrottleRangeInput(\'max\',this)"' in assets
+    assert 'onchange="rcThrottleRangeCommit(\'max\',this)"' in assets
+    assert "rcThrottleRangeLocked('min',tls)" in assets
+    assert "rcThrottleRangeLocked('max',tus)" in assets
+    assert "rcRangeEditing" in assets
+    assert 'oninput="setThrottleMin(this.value)"' not in assets
+    assert 'oninput="setThrottleMax(this.value)"' not in assets
 
 
 def test_host_ip_report_channel():

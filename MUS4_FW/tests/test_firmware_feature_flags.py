@@ -295,7 +295,7 @@ def test_firmware_version_is_current_and_changelog_is_ordered():
     build_info = BUILD_INFO.read_text(encoding="utf-8")
     changelog = CHANGELOG.read_text(encoding="utf-8")
 
-    assert '#define MUS4_FIRMWARE_VERSION "v1.10.38"' in build_info
+    assert '#define MUS4_FIRMWARE_VERSION "v1.10.39"' in build_info
     assert "v1.10.21" in changelog
     assert "v1.10.22" in changelog
     assert "v1.10.23" in changelog
@@ -5331,10 +5331,11 @@ def test_web_console_led_blink_tabs_restored():
     assert "style.borderRadius" in assets
     assert "style.boxShadow" in assets
     # 容器总高与语言/主题切换键一致：box-sizing:border-box 固定 34px，内边距上下各 4px
-    assert "padding:4px 2px;height:34px;box-sizing:border-box" in assets
+    # v1.10.39：分段填满外层胶囊——去掉 4px/2px 内边距与内嵌 hairline，overflow:hidden 让颜色顶到胶囊内沿
+    assert "#ledBlinkTabs{display:inline-flex;align-items:center;gap:2px;background:var(--card);border:1px solid var(--line2);border-radius:999px;padding:0;height:34px;box-sizing:border-box;overflow:hidden}" in assets
     assert "cursor:pointer;position:relative;z-index:0}" in assets
-    # v1.10.38 修正：文字在 24px 按钮内垂直/水平居中；点击/键盘聚焦不再出现蓝色 accent 方框
-    assert "display:inline-flex;align-items:center;justify-content:center;padding:0 10px;height:24px" in assets
+    # v1.10.38 修正：文字在按钮内垂直/水平居中；v1.10.39 按钮 height:100% 填满 34px 容器；点击/键盘聚焦不再出现蓝色 accent 方框
+    assert "display:inline-flex;align-items:center;justify-content:center;padding:0 10px;height:100%" in assets
     assert "#ledBlinkTabs button:focus,#ledBlinkTabs button:focus-visible{outline:none}" in assets
     # 三个选项选中框各着各色（iOS 主题变量红 --bad、绿 --ok、蓝 --accentFill），悬停提亮
     assert '#ledBlinkTabs button[data-color="1"].active{background:var(--bad)}' in assets
@@ -5382,6 +5383,24 @@ def test_web_console_led_blink_tabs_restored():
     assert "getLedBlinkMask()" in mixer
     assert "applyLedBlinkMask(mask)" in mixer
     assert "void applyLedBlinkMask(uint8_t mask)" in led
+
+
+def test_web_console_launcher_links_follow_host_ip():
+    """Issue #262：DC 顶栏 Donkey/DonkeyDrifter 入口默认 tony007.local；
+    /api/status 上报合法 host_ip 后同步改为 http://<host_ip>:8090/...，
+    避免手机 mDNS 解析失败时入口不可用。"""
+    assets = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleAssets.h").read_text(encoding="utf-8")
+
+    assert 'href="http://tony007.local:8090/"' in assets
+    assert 'href="http://tony007.local:8090/launch/drive"' in assets
+    assert "function _applyLauncherLinks(ip)" in assets
+    assert "_applyLauncherLinks(m[1])" in assets
+    assert "_applyLauncherStatus(t)" in assets
+    assert "ip==='0.0.0.0'" in assets
+    assert "getElementById('enterDonkeyBtn')" in assets
+    assert "getElementById('enterDonkeyDrifterBtn')" in assets
+    assert "d.href=base+'/'" in assets
+    assert "t.href=base+'/launch/drive'" in assets
 
 
 def test_web_console_mute_api_persists_nvs_preference():

@@ -5395,6 +5395,7 @@ def test_web_console_launcher_links_follow_host_ip():
     assert 'href="http://tony007.local:8090/launch/drive"' in assets
     assert "function _applyLauncherLinks(ip)" in assets
     assert "_applyLauncherLinks(m[1])" in assets
+    assert "_applyLauncherStatus(t)" in assets
     assert "ip==='0.0.0.0'" in assets
     assert "getElementById('enterDonkeyBtn')" in assets
     assert "getElementById('enterDonkeyDrifterBtn')" in assets

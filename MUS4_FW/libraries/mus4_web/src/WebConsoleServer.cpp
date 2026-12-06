@@ -1958,6 +1958,8 @@ static bool isWifiWebUpdateAuthOk()
 // 非 static：updateWifiOta()（WifiOta.cpp）的空闲超时兜底也要调用。
 void resetOtaAfterFailedUpload()
 {
+    // 失败/中止后恢复空闲闪烁，避免 OTA 故障灯效停在最后一色（红/绿/蓝常亮）。
+    stopLedOtaGlitch();
     // 确保 Update 对象不会卡在 running 状态，否则后续 Update.begin() 会报
     // "already running" 而彻底拒绝新的 OTA 请求。
     if (Update.isRunning()) {

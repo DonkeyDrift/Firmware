@@ -5333,6 +5333,9 @@ def test_web_console_led_blink_tabs_restored():
     # 容器总高与语言/主题切换键一致：box-sizing:border-box 固定 34px，内边距上下各 4px
     assert "padding:4px 2px;height:34px;box-sizing:border-box" in assets
     assert "cursor:pointer;position:relative;z-index:0}" in assets
+    # v1.10.38 修正：文字在 24px 按钮内垂直/水平居中；点击/键盘聚焦不再出现蓝色 accent 方框
+    assert "display:inline-flex;align-items:center;justify-content:center;padding:0 10px;height:24px" in assets
+    assert "#ledBlinkTabs button:focus,#ledBlinkTabs button:focus-visible{outline:none}" in assets
     # 三个选项选中框各着各色（iOS 主题变量红 --bad、绿 --ok、蓝 --accentFill），悬停提亮
     assert '#ledBlinkTabs button[data-color="1"].active{background:var(--bad)}' in assets
     assert '#ledBlinkTabs button[data-color="2"].active{background:var(--ok)}' in assets
@@ -5356,6 +5359,9 @@ def test_web_console_led_blink_tabs_restored():
     assert "saveLedBlinkPreference(" in server
     assert "handleWifiWebLedBlinkGet" in server
     assert "handleWifiWebLedBlinkSet" in server
+    # 失败/中止清理必须停止 OTA 故障灯效，避免停在最后一色（用户反馈红色常亮）
+    reset_fn = re.search(r"void resetOtaAfterFailedUpload\(\)\s*\{(?P<body>.*?)\n\}", server, re.DOTALL).group("body")
+    assert "stopLedOtaGlitch();" in reset_fn
 
     # 固件启动链：include + setup() 加载
     assert '#include "LedBlinkPreference.h"' in sketch

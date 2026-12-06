@@ -1,3 +1,12 @@
+## 2026-12-06 v1.10.38
+
+- feat(WebConsole): 恢复 DC 顶栏 LED 闪烁颜色 RGB 切换按钮（Issue #256）
+  - `libraries/mus4_core/src/LedBlinkPreference.h/.cpp`：恢复 NVS 持久化（命名空间 `webui`、键 `ledblink`，UChar 0-7，缺省 7 三色全选），恢复 `loadLedBlinkPreference()` / `saveLedBlinkPreference()` / `getLedBlinkMask()`。
+  - `MUS4_FW.ino`：恢复 include 与 `setup()` 中的 `loadLedBlinkPreference()`。
+  - `libraries/mus4_web/src/WebConsoleServer.cpp`：恢复 GET/POST `/api/led-blink`（错误路径与 `/api/mute` 同款）。
+  - `libraries/mus4_web/src/WebConsoleAssets.h`：顶栏静音键右、主题键左恢复 `#ledBlinkTabs` 红/绿/蓝三选胶囊；选中色走 `--bad`/`--ok`/`--accentFill`，深浅主题自适应，相邻选中由 JS 连体；读写 `/api/led-blink`，重启保持。
+  - `tests/test_firmware_feature_flags.py`：恢复 LED 顶栏/接口/NVS/响应式 order 断言；版本断言升至 v1.10.38。
+
 ## 2026-12-06 v1.10.37
 
 - fix(DC): 控制台 UI 回调——按钮 8px 圆角、终端目标选择器与标签几何（Issue #258）

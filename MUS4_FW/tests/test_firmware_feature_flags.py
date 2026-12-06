@@ -295,7 +295,7 @@ def test_firmware_version_is_current_and_changelog_is_ordered():
     build_info = BUILD_INFO.read_text(encoding="utf-8")
     changelog = CHANGELOG.read_text(encoding="utf-8")
 
-    assert '#define MUS4_FIRMWARE_VERSION "v1.10.36"' in build_info
+    assert '#define MUS4_FIRMWARE_VERSION "v1.10.37"' in build_info
     assert "v1.10.21" in changelog
     assert "v1.10.22" in changelog
     assert "v1.10.23" in changelog
@@ -747,16 +747,34 @@ def test_web_console_serial_log_display_is_limited_to_20_lines():
     assert "#serialPanel .log{height:" not in source
 
 
+def test_web_console_buttons_use_compact_radius():
+    """v1.10.37：console 页按钮回到 v1.10.5 的 8px 方角（折叠头/操作按钮/终端标签），
+    Judge/Update 页维持原胶囊，避免误改。"""
+    assets = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleAssets.h").read_text(encoding="utf-8")
+    console = assets[assets.index("WIFI_WEB_CONSOLE_HTML"):assets.index("WIFI_WEB_JUDGE_HTML")]
+
+    assert "html:root h1{font-weight:700}html:root button{font-weight:600!important;border-radius:8px}" in console
+    assert "html:root button{font-weight:600!important;border-radius:9999px}" not in console
+    assert "html:root button{font-weight:600!important;border-radius:9999px}" in assets[assets.index("WIFI_WEB_JUDGE_HTML"):]
+
+
 def test_web_console_has_multi_source_log_selector_and_megabyte_buffers():
     source = firmware_source_text()
 
     assert 'id="cmdTarget"' in source
+    # v1.10.37：目标选择器文案改「终端」；自绘箭头让右侧留白与左侧内边距对称；焦点不再用蓝色描边
+    assert "I18N.zh['cmd.serial']='终端'" in source
+    assert "I18N.en['cmd.serial']='Terminal'" in source
+    assert "#cmdTarget{font-size:15px;border-radius:8px;border:1px solid var(--line3);background:var(--control);color:var(--controlInk);padding:8px 26px 8px 8px;flex:0 0 auto;" in source
+    assert "-webkit-appearance:none;appearance:none" in source
+    assert "background-position:right 8px center" in source
+    assert "#cmdTarget:focus,#cmdTarget:focus-visible{outline:none;border-color:var(--ink4)}" in source
     assert 'id="logSource"' not in source
     assert '<option value="web" data-i18n="cmd.web">Web</option>' in source
-    assert '<option value="serial" data-i18n="cmd.serial">Serial</option>' in source
+    assert '<option value="serial" data-i18n="cmd.serial">Terminal</option>' in source
     assert '<option value="serial1">Serial1</option>' not in source
     # Serial（上位机终端）排第一位，是默认目标
-    assert source.index('<option value="serial" data-i18n="cmd.serial">Serial</option>') < \
+    assert source.index('<option value="serial" data-i18n="cmd.serial">Terminal</option>') < \
         source.index('<option value="web" data-i18n="cmd.web">Web</option>')
     assert "const LOG_SOURCE_MAX_BYTES=1024*1024" in source
     assert "const LOG_DISPLAY_MAX_BYTES=16000" in source
@@ -865,9 +883,12 @@ def test_web_console_serial_option_is_host_terminal_with_persistent_default():
     assert "I18N.en['terminal.closeTab']" in source
     # 标签浅色皮肤（v1.7.87）：未选中白底深字、选中蓝字浅蓝底；终端画布保持深色
     # Apple UI 改造：基础规则改用 CSS 变量，浅色值收敛进 html[data-theme="light"] 变量块
-    assert '.termTab{flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;padding:2px 8px;height:22px;border:1px solid var(--termTabLine);border-radius:6px;background:var(--termTabBg);color:var(--inkT);' in source
+    # v1.10.37：标签随工具行拉伸，与左侧 select 等高
+    assert '.termTab{flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;padding:2px 8px;height:auto;min-height:22px;align-self:stretch;border:1px solid var(--termTabLine);border-radius:6px;background:var(--termTabBg);color:var(--inkT);' in source
     assert '.termTab.active{color:var(--tabActiveInk);border-color:var(--tabActiveInk);background:var(--tabActiveBg)}' in source
     assert '.termTabClose:hover{opacity:1;color:var(--bad2);background:var(--badSoft)}' in source
+    # v1.10.37：× 提到外层 44pt 命中区之上，点 × 不再被 .termTab 抢走
+    assert '.termTabClose{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;min-width:0;padding:0;border:none;background:transparent;font-family:inherit;border-radius:4px;font-size:13px;font-weight:700;line-height:1;color:inherit;opacity:.55;cursor:pointer;z-index:1}' in source
     assert '--termTabLine:rgba(0,0,0,.08);--termTabBg:#fff' in source
     assert '--tabActiveInk:#0066cc;--tabActiveBg:#fff' in source
     # 新开浏览器标签的旧逻辑已删除
@@ -887,7 +908,7 @@ def test_web_console_serial_option_is_host_terminal_with_persistent_default():
     assert 'function toggleTerminalFullscreen(){if(document.fullscreenElement===terminalWrap)document.exitFullscreen();else terminalWrap.requestFullscreen()}' in source
     assert "tf.innerHTML=document.fullscreenElement===terminalWrap?ICON_FULLSCREEN_EXIT:ICON_FULLSCREEN" in source
     # 标签条样式：横向滚动 + 选中态高亮
-    assert "#termTabs{display:none;align-items:center;gap:4px;overflow-x:auto" in source
+    assert "#termTabs{display:none;align-items:center;gap:4px;overflow-x:auto;flex:1 1 auto;min-width:0;scrollbar-width:none;align-self:stretch}" in source
     assert ".termTab.active{" in source
     # v1.7.93：标签条隐藏滚动条（溢出时行高与布局不变、窗口比例不被修改）；➕ 钉在行尾右端
     assert "scrollbar-width:none" in source
@@ -2632,7 +2653,7 @@ def test_web_console_header_ota_button_and_log_area_are_compact():
     # v1.8.21：OTA 按钮与 DEV 开关恢复至 DC 头部（PR #124 曾移至 DonkeyDrifter 顶栏，现加回）
     assert '<a href="/update" class="otaLink"' in source
     assert 'id="devModeToggle"' in source
-    assert '<select id="cmdTarget"><option value="serial" data-i18n="cmd.serial">Serial</option><option value="web" data-i18n="cmd.web">Web</option></select><div id="termTabs"></div><button class="iconButton" onclick="addTerminalTab()" id="newTermBtn" title="新建终端" data-i18n-title="terminal.new"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button><button class="iconButton" onclick="togglePause()" id="pauseBtn" title="暂停" data-i18n-title="button.pause"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg></button><button class="iconButton" onclick="sendCmd()" id="sendBtn" title="发送" data-i18n-title="button.send"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M2 21l21-9L2 3v7l15 2-15 2v7z"/></svg></button><input id="cmd">' in source
+    assert '<select id="cmdTarget"><option value="serial" data-i18n="cmd.serial">Terminal</option><option value="web" data-i18n="cmd.web">Web</option></select><div id="termTabs"></div><button class="iconButton" onclick="addTerminalTab()" id="newTermBtn" title="新建终端" data-i18n-title="terminal.new"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button><button class="iconButton" onclick="togglePause()" id="pauseBtn" title="暂停" data-i18n-title="button.pause"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg></button><button class="iconButton" onclick="sendCmd()" id="sendBtn" title="发送" data-i18n-title="button.send"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M2 21l21-9L2 3v7l15 2-15 2v7z"/></svg></button><input id="cmd">' in source
     assert 'placeholder="PING / STATUS / AUTH:mus4-debug / 0:0"' not in source
     assert "input{flex:0 1 180px;min-width:120px;max-width:220px}" in source
     assert "p.innerHTML=logPaused?ICON_PLAY:ICON_PAUSE" in source

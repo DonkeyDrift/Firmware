@@ -2,6 +2,7 @@
 
 - fix(DC): LED 红/绿/蓝分段填满外层胶囊（Issue #261）
   - `libraries/mus4_web/src/WebConsoleAssets.h`：`#ledBlinkTabs` 去掉 `padding:4px 2px` 与内嵌 `box-shadow`，增加 `overflow:hidden`；按钮 `height:24px` → `height:100%`，分段填满 34px 外层胶囊（内容高 32px），文字仍 flex 居中；保留 2px 分段缝和选中连体。
+  - `WebConsoleAssets.h`：`_applyLauncherStatus` 解析到合法 `host_ip` 后同步顶栏 `Donkey`/`DonkeyDrifter` 链接为 `http://<host_ip>:8090/...`，mDNS 解析失败时仍可打开 launcher；无上报/非法 IP/0.0.0.0 时保持 `tony007.local` 默认（Issue #262）。
   - `tests/test_firmware_feature_flags.py`：更新胶囊填满断言；版本断言升至 v1.10.39。
 
 ## 2026-12-06 v1.10.38

@@ -5385,6 +5385,23 @@ def test_web_console_led_blink_tabs_restored():
     assert "void applyLedBlinkMask(uint8_t mask)" in led
 
 
+def test_web_console_launcher_links_follow_host_ip():
+    """Issue #262：DC 顶栏 Donkey/DonkeyDrifter 入口默认 tony007.local；
+    /api/status 上报合法 host_ip 后同步改为 http://<host_ip>:8090/...，
+    避免手机 mDNS 解析失败时入口不可用。"""
+    assets = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleAssets.h").read_text(encoding="utf-8")
+
+    assert 'href="http://tony007.local:8090/"' in assets
+    assert 'href="http://tony007.local:8090/launch/drive"' in assets
+    assert "function _applyLauncherLinks(ip)" in assets
+    assert "_applyLauncherLinks(m[1])" in assets
+    assert "ip==='0.0.0.0'" in assets
+    assert "getElementById('enterDonkeyBtn')" in assets
+    assert "getElementById('enterDonkeyDrifterBtn')" in assets
+    assert "d.href=base+'/'" in assets
+    assert "t.href=base+'/launch/drive'" in assets
+
+
 def test_web_console_mute_api_persists_nvs_preference():
     """v1.7.45：/api/mute GET/POST 端点读写静音状态，静音偏好经 Preferences
     持久化到 NVS 命名空间 "webui"、键 "muted"（UChar 0/1）。

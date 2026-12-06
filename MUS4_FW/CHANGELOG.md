@@ -1,3 +1,15 @@
+## 2026-12-06 v1.10.37
+
+- fix(DC): 控制台 UI 回调——按钮 8px 圆角、终端目标选择器与标签几何（Issue #258）
+  - `libraries/mus4_web/src/WebConsoleAssets.h`（仅 `WIFI_WEB_CONSOLE_HTML`）：`html:root button` 圆角 `9999px` → `8px`（回到 v1.10.5 方角），`RC 通道`/`状态详情` 折叠头、`手柄校准`/`漂移设置`、终端标签与 iconButton 一并回退；顶栏圆形按钮保持胶囊。
+  - 目标选择器文案「串口」→「终端」（en `Terminal`，value 仍 `serial`）；改自绘 10×6 chevron，`padding:8px 26px 8px 8px` + `background-position:right 8px center`，右侧留白与左侧内边距对称。
+  - `#cmdTarget` 获得焦点不再显示 accent 蓝色描边，改为中性 `--ink4` 边框提示（键盘焦点仍可见）。
+  - `#termTabs`/`.termTab` 改 `align-self:stretch`，标签高度随工具行拉伸到与左侧 select 等高（不再固定 22px）。
+- fix(DC): 终端标签 × 关闭失效——`.termTab::after` 44pt 命中区覆盖 `.termTabClose`，点 × 实际命中外层标签只切选中（Issue #259）
+  - `WebConsoleAssets.h`：`.termTabClose` 增加 `z-index:1`（已有 `position:relative`），不改 JS/DOM、不删 44pt 命中区、不动 `termList.length<=1` 保底守卫；鼠标/触屏点 × 恢复关闭。
+  - `tests/test_firmware_feature_flags.py`：新增 `z-index:1`、`#cmdTarget`、`#termTabs`/`.termTab`、console 8px 圆角契约断言；版本断言升至 v1.10.37。
+  - 验证：pytest 全量 494 passed / 1 skipped / 31 subtests；`test_web_console_fixes_node.py` 1 passed；浏览器 1440×1000 与 390×844、深/浅色核对：折叠头/按钮/标签 8px、select 文案「终端」、select 与标签均 34.5px 等高、focus outline none、`elementFromPoint` 关闭钮返回 `termTabClose` 且点击 `termList` 3→2。PR CI 编译 boardA/boardB；实车 boardB OTA 与 `rc_mode`/`rc_park`/IMU 验证待设备在线执行。
+
 ## 2026-12-05 v1.10.36
 
 - fix(web): 中点/油门上下限快捷操作固定走 `target=web`（Issue #254 根因二）

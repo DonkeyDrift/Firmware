@@ -295,7 +295,7 @@ def test_firmware_version_is_current_and_changelog_is_ordered():
     build_info = BUILD_INFO.read_text(encoding="utf-8")
     changelog = CHANGELOG.read_text(encoding="utf-8")
 
-    assert '#define MUS4_FIRMWARE_VERSION "v1.10.37"' in build_info
+    assert '#define MUS4_FIRMWARE_VERSION "v1.10.38"' in build_info
     assert "v1.10.21" in changelog
     assert "v1.10.22" in changelog
     assert "v1.10.23" in changelog
@@ -2174,9 +2174,10 @@ def test_web_console_mobile_header_layout():
     # 第 3 行：静音（桌面右推 margin-left:auto 复位）+ 主题 + 语言（右对齐）
     assert ".headerRow .otaLink{order:13}" in source
     assert "#muteToggle{order:14;margin-left:0}" in source
-    assert "#devModeToggle{order:15;margin-left:auto}" in source
-    assert "#themeToggle{order:17}" in source
-    assert "#langToggle{order:18;margin-left:auto}" in source
+    assert "#ledBlinkTabs{order:15}" in source
+    assert "#devModeToggle{order:16;margin-left:auto}" in source
+    assert "#themeToggle{order:18}" in source
+    assert "#langToggle{order:19;margin-left:auto}" in source
 
 
 def test_web_console_language_tabs_wired_to_set_language():
@@ -5293,6 +5294,96 @@ def test_web_console_mute_toggle_button_ui():
     assert "initLanguage();initMute();" in assets
 
 
+def test_web_console_led_blink_tabs_restored():
+    """Issue #256（v1.10.38）：恢复 DC 顶栏 LED 闪烁颜色 RGB 切换按钮（v1.8.11 曾按
+    Issue #107 删除）。静音键右、主题切换左恢复 #ledBlinkTabs 红/绿/蓝三选胶囊
+    （红 #ff453a、绿 #30d158、蓝 #0a84ff，走 iOS 主题变量 --bad/--ok/--accentFill），
+    三个选项可独立勾选；选择经 /api/led-blink 读写并 NVS 持久化（webui/ledblink，
+    UChar 0-7，缺省 7 三色全选），重启保持。"""
+    assets = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleAssets.h").read_text(encoding="utf-8")
+    server = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleServer.cpp").read_text(encoding="utf-8")
+    pref = (PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "LedBlinkPreference.cpp").read_text(encoding="utf-8")
+    pref_h = (PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "LedBlinkPreference.h").read_text(encoding="utf-8")
+    mixer = (PROJECT_ROOT / "libraries" / "mus4_control" / "src" / "ControlMixer.cpp").read_text(encoding="utf-8")
+    led = (PROJECT_ROOT / "libraries" / "mus4_ui" / "src" / "LedStatus.cpp").read_text(encoding="utf-8")
+    sketch = (PROJECT_ROOT / "MUS4_FW.ino").read_text(encoding="utf-8")
+
+    # 头部多选按钮：全页面仅一处，位于静音键右边、语言单按钮左边
+    assert assets.count('id="ledBlinkTabs"') == 1
+    assert assets.index('id="muteToggle"') < assets.index('id="ledBlinkTabs"')
+    assert assets.index('id="ledBlinkTabs"') < assets.index('data-i18n-aria="language.title"')
+
+    # 三个颜色选项：位掩码 data-color 1/2/4，点击取反勾选，文案走 i18n
+    assert 'data-color="1" onclick="toggleLedBlinkColor(1)" data-i18n="led.red"' in assets
+    assert 'data-color="2" onclick="toggleLedBlinkColor(2)" data-i18n="led.green"' in assets
+    assert 'data-color="4" onclick="toggleLedBlinkColor(4)" data-i18n="led.blue"' in assets
+    for text in ["'led.title':'闪烁颜色'", "'led.red':'红'", "'led.green':'绿'", "'led.blue':'蓝'",
+                 "'led.title':'Blink colors'", "'led.red':'Red'", "'led.green':'Green'", "'led.blue':'Blue'"]:
+        assert text in assets
+
+    # 前端逻辑：状态、渲染、初始化与切换（多选用异或取反位），走 /api/led-blink
+    assert "let uiLedBlinkMask=7;" in assets
+    assert "function renderLedBlinkTabs()" in assets
+    assert "async function initLedBlink()" in assets
+    assert "async function toggleLedBlinkColor(bit)" in assets
+    assert "uiLedBlinkMask^bit" in assets
+    assert "fetch('/api/led-blink'" in assets
+    assert "style.borderRadius" in assets
+    assert "style.boxShadow" in assets
+    # 容器总高与语言/主题切换键一致：box-sizing:border-box 固定 34px，内边距上下各 4px
+    assert "padding:4px 2px;height:34px;box-sizing:border-box" in assets
+    assert "cursor:pointer;position:relative;z-index:0}" in assets
+    # v1.10.38 修正：文字在 24px 按钮内垂直/水平居中；点击/键盘聚焦不再出现蓝色 accent 方框
+    assert "display:inline-flex;align-items:center;justify-content:center;padding:0 10px;height:24px" in assets
+    assert "#ledBlinkTabs button:focus,#ledBlinkTabs button:focus-visible{outline:none}" in assets
+    # 三个选项选中框各着各色（iOS 主题变量红 --bad、绿 --ok、蓝 --accentFill），悬停提亮
+    assert '#ledBlinkTabs button[data-color="1"].active{background:var(--bad)}' in assets
+    assert '#ledBlinkTabs button[data-color="2"].active{background:var(--ok)}' in assets
+    assert '#ledBlinkTabs button[data-color="4"].active{background:var(--accentFill)}' in assets
+    assert '#ledBlinkTabs button[data-color="1"].active:hover{background:#ff7069}' in assets
+    assert '#ledBlinkTabs button[data-color="2"].active:hover{background:#5eea82}' in assets
+    assert '#ledBlinkTabs button[data-color="4"].active:hover{background:#409cff}' in assets
+    assert "const LED_BLINK_TAB_COLORS={1:'#ff453a',2:'#30d158',4:'#0a84ff'};" in assets
+    assert "const sh=[],c=LED_BLINK_TAB_COLORS[b.dataset.color]||'#0a84ff'" in assets
+    # 深浅主题适配：按钮选中色全部走 CSS 变量，不出现元素级浅色覆盖
+    assert 'html[data-theme="light"] #ledBlinkTabs' not in assets
+
+    # 启动链：initLanguage() 后接 initMute()、initLedBlink()、initTheme()
+    assert "initLanguage();initMute();initLedBlink();initTheme();" in assets
+
+    # 路由注册：GET 查询、POST 设置
+    assert 'wifiWebServer.on("/api/led-blink", HTTP_GET, handleWifiWebLedBlinkGet);' in server
+    assert 'wifiWebServer.on("/api/led-blink", HTTP_POST, handleWifiWebLedBlinkSet);' in server
+    assert '#include "LedBlinkPreference.h"' in server
+    assert "getLedBlinkMask()" in server
+    assert "saveLedBlinkPreference(" in server
+    assert "handleWifiWebLedBlinkGet" in server
+    assert "handleWifiWebLedBlinkSet" in server
+    # 失败/中止清理必须停止 OTA 故障灯效，避免停在最后一色（用户反馈红色常亮）
+    reset_fn = re.search(r"void resetOtaAfterFailedUpload\(\)\s*\{(?P<body>.*?)\n\}", server, re.DOTALL).group("body")
+    assert "stopLedOtaGlitch();" in reset_fn
+
+    # 固件启动链：include + setup() 加载
+    assert '#include "LedBlinkPreference.h"' in sketch
+    assert "loadLedBlinkPreference();" in sketch
+
+    # NVS 持久化：Preferences 命名空间 "webui"、键 "ledblink"（UChar 0-7），缺省 7 全选
+    assert "#include <Preferences.h>" in pref
+    assert 'prefs.begin("webui", true)' in pref
+    assert 'prefs.begin("webui", false)' in pref
+    assert 'prefs.getUChar("ledblink", 7)' in pref
+    assert "ledBlinkMask = mask;" in pref
+
+    # 头文件 API 与空闲闪烁消费方保持
+    assert "void loadLedBlinkPreference();" in pref_h
+    assert "bool saveLedBlinkPreference(uint8_t mask);" in pref_h
+    assert "uint8_t getLedBlinkMask();" in pref_h
+    assert '#include "LedBlinkPreference.h"' in mixer
+    assert "getLedBlinkMask()" in mixer
+    assert "applyLedBlinkMask(mask)" in mixer
+    assert "void applyLedBlinkMask(uint8_t mask)" in led
+
+
 def test_web_console_mute_api_persists_nvs_preference():
     """v1.7.45：/api/mute GET/POST 端点读写静音状态，静音偏好经 Preferences
     持久化到 NVS 命名空间 "webui"、键 "muted"（UChar 0/1）。
@@ -5487,62 +5578,6 @@ def test_web_console_language_switch_rerenders_joystick_cal_status():
     ).group("body")
     assert "refreshJoystickCalStatus()" in apply_body
     assert "方向: -- / -- / -- | 油门: -- / -- / --" in assets
-
-
-def test_web_console_led_blink_color_selector():
-    """Issue #107：删除 LED 闪烁颜色 RGB 切换按键，固定为 RGB 全选（mask=7）且不可修改。
-    #ledBlinkTabs 控件、renderLedBlinkTabs/initLedBlink/toggleLedBlinkColor 逻辑、
-    /api/led-blink 接口与 NVS 持久化一并移除；ControlMixer 仍读取恒为 7 的
-    getLedBlinkMask() 驱动空闲（手动 + Park）三色交替闪烁。"""
-    assets = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleAssets.h").read_text(encoding="utf-8")
-    server = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleServer.cpp").read_text(encoding="utf-8")
-    pref = (PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "LedBlinkPreference.cpp").read_text(encoding="utf-8")
-    pref_h = (PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "LedBlinkPreference.h").read_text(encoding="utf-8")
-    mixer = (PROJECT_ROOT / "libraries" / "mus4_control" / "src" / "ControlMixer.cpp").read_text(encoding="utf-8")
-    led = (PROJECT_ROOT / "libraries" / "mus4_ui" / "src" / "LedStatus.cpp").read_text(encoding="utf-8")
-    sketch = (PROJECT_ROOT / "MUS4_FW.ino").read_text(encoding="utf-8")
-
-    # 前端：RGB 切换控件与相关逻辑全部移除
-    assert 'id="ledBlinkTabs"' not in assets
-    assert "toggleLedBlinkColor" not in assets
-    assert "initLedBlink" not in assets
-    assert "renderLedBlinkTabs" not in assets
-    assert "uiLedBlinkMask" not in assets
-    assert "LED_BLINK_TAB_COLORS" not in assets
-    for text in ["'led.title'", "'led.red'", "'led.green'", "'led.blue'"]:
-        assert text not in assets
-
-    # 前端不再读写 /api/led-blink
-    assert "fetch('/api/led-blink'" not in assets
-
-    # 后端：路由与处理器移除
-    assert "/api/led-blink" not in server
-    assert "handleWifiWebLedBlinkGet" not in server
-    assert "handleWifiWebLedBlinkSet" not in server
-    assert "saveLedBlinkPreference" not in server
-    assert '#include "LedBlinkPreference.h"' not in server
-
-    # 持久化移除：LedBlinkPreference 不再读写 NVS，恒返回 7
-    assert "#include <Preferences.h>" not in pref
-    assert "saveLedBlinkPreference" not in pref
-    assert "loadLedBlinkPreference" not in pref
-    assert "prefs." not in pref
-    assert "return 7;" in pref
-    assert "loadLedBlinkPreference" not in pref_h
-    assert "saveLedBlinkPreference" not in pref_h
-    assert "getLedBlinkMask" in pref_h
-
-    # 固件启动不再加载偏好
-    assert "loadLedBlinkPreference();" not in sketch
-
-    # 空闲闪烁仍由固定掩码驱动：ControlMixer 读 getLedBlinkMask，LedStatus 应用掩码
-    assert '#include "LedBlinkPreference.h"' in mixer
-    assert "getLedBlinkMask()" in mixer
-    assert "applyLedBlinkMask(mask)" in mixer
-    assert "void applyLedBlinkMask(uint8_t mask)" in led
-    assert "setLEDToggle(colors[0], CRGB::Black)" in led
-    assert "setLEDToggle(colors[0], colors[1])" in led
-    assert "setLEDToggle(colors[0], colors[1], colors[2])" in led
 
 
 def test_web_console_theme_toggle():

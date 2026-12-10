@@ -1,3 +1,12 @@
+## 2026-12-10 v1.10.40
+
+- fix(DC): 移除 DC 页面顶栏 AI 工具入口——Kimi Code Web / ZCode / DeepSeek Harness（Issue #267）
+  - `libraries/mus4_web/src/WebConsoleAssets.h`：headerRow 删除 #openKimiCodeWebBtn / #openZCodeBtn / #openDshBtn 三个 .navTabWeak 按钮、对应 JS（openKimiCodeWeb / openDsh / openZCode 与 zcode 远控链接函数）与 zh/en i18n 词条（button.openKimiCodeWeb*、toast.kimiCodeWeb*、button.openDsh*、toast.dsh*、button.openZCode、zcode.remote*）；`.navTabWeak` 弱化标签 CSS 一并删除；Donkey / DonkeyDrifter 入口、OTA、DEV 等其余顶栏元素保留。
+  - `webui/index.html` / `webui/app.js` / `webui/styles.css`：前端开发副本同步移除。
+  - `tests/test_firmware_feature_flags.py`：顶栏入口与响应式布局断言更新为「AI 工具入口整体移除」；删除 `tests/test_zcode_remote_node.py` 与 `tests/zcode_remote_url.test.mjs`（zcode 远控链接行为测试随功能移除）。
+  - `libraries/mus4_core/src/BuildInfo.h`：版本升至 v1.10.40。
+  - 验证：`python3 -m pytest MUS4_FW/tests/` 494 passed + 1 skipped（含 node 行为测试包装）；boardB 编译验证见 PR CI 与本机编译记录。
+
 ## 2026-12-10（不升版本：仅构建工具脚本，固件产物与 BuildInfo.h 不变）
 
 - fix(arduino-cli): 命令超时分支 `spinner.__exit__` 引用未绑定的 `e`——超时必抛 NameError（Issue #264）

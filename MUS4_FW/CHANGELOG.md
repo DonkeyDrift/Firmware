@@ -1,3 +1,9 @@
+## 2026-12-10（不升版本：仅构建工具脚本，固件产物与 BuildInfo.h 不变）
+
+- fix(arduino-cli): 命令超时分支 `spinner.__exit__` 引用未绑定的 `e`——超时必抛 NameError（Issue #264）
+  - `MUS4_FW/arduino-cli.py`：`except subprocess.TimeoutExpired:` 补 `as e`。此前任何带 spinner 的编译/上传/OTA 命令超时，都会在 `type(e)` 处抛 `NameError: name 'e' is not defined`，掩盖本应返回的 `(False, "Timeout")`，spinner 也无法正常退出。
+  - 验证：`python3 -m py_compile MUS4_FW/arduino-cli.py` 通过；AST 断言 TimeoutExpired 分支已绑定 e；pyflakes 无新增 undefined name。本次不改固件源码，无需 OTA 刷车。
+
 ## 2026-12-06 v1.10.39
 
 - fix(DC): LED 红/绿/蓝分段填满外层胶囊（Issue #261）

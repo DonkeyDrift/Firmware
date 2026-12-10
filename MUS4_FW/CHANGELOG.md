@@ -1,3 +1,11 @@
+## 2026-12-10 v1.10.41
+
+- refactor(DC): 精简 Drifter Console 页面文案——无信息量的长说明压成短句（文案类重构，直接处理）
+  - `libraries/mus4_web/src/WebConsoleAssets.h` 与 `webui/index.html` / `webui/app.js`（前端开发副本同步）：`dev.body`、`wifi.apNotice`、`wifi.staNotice`、`wifi.staConnecting`、`wifi.handoffHint`、`wifi.failureAdvice`、`error.joystickInvalidRange`、`terminal.unknownIp` 精简为短句，zh/en 同步。
+  - `tests/test_firmware_feature_flags.py`：三处文案断言随新文案更新；版本断言升至 v1.10.41。
+  - `libraries/mus4_core/src/BuildInfo.h`：版本升至 v1.10.41。
+  - 验证：`python3 -m pytest MUS4_FW/tests/` 494 passed + 1 skipped（31 subtests）；boardB 编译验证见 PR CI。
+
 ## 2026-12-10 v1.10.40
 
 - fix(DC): 移除 DC 页面顶栏 AI 工具入口——Kimi Code Web / ZCode / DeepSeek Harness（Issue #267）

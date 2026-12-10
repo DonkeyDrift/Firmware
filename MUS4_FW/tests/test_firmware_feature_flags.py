@@ -295,7 +295,7 @@ def test_firmware_version_is_current_and_changelog_is_ordered():
     build_info = BUILD_INFO.read_text(encoding="utf-8")
     changelog = CHANGELOG.read_text(encoding="utf-8")
 
-    assert '#define MUS4_FIRMWARE_VERSION "v1.10.40"' in build_info
+    assert '#define MUS4_FIRMWARE_VERSION "v1.10.41"' in build_info
     assert "v1.10.21" in changelog
     assert "v1.10.22" in changelog
     assert "v1.10.23" in changelog
@@ -3153,7 +3153,7 @@ def test_web_console_sta_settings_support_scan_and_password_visibility():
     source = firmware_source_text()
 
     assert 'id="staNotice"' in source
-    assert "注意只能连接2.4G WiFi" in source
+    assert "仅支持 2.4G WiFi" in source
     assert "Wi-Fi 列表" in source
     # v1.7.46：STA 结果提示走 i18n（t() 拼接）
     assert "staNotice.textContent=t('wifi.staConnected')+'\\n'+t('wifi.handoffLanIp')+j.sta_ip+'\\n'+t('wifi.handoffUrl')+'http://'+j.sta_ip+'/'" in source
@@ -3554,7 +3554,7 @@ def test_web_console_sta_setup_guides_wifi_list_and_drops_mdns_probe():
     ).group("body")
     # v1.7.46：引导文案走 i18n，Wi-Fi 列表/MUS4-<IP> 在字典值里
     assert "staNotice.textContent=t('wifi.staConnecting')" in save_body
-    assert "I18N.zh['wifi.staConnecting']='设备正在连接 Wi-Fi。连上后请在电脑/手机的 Wi-Fi 列表中查看名为 MUS4-<设备IP> 的网络（约 60 秒后该 AP 自动关闭）'" in source
+    assert "I18N.zh['wifi.staConnecting']='设备正在连接 Wi-Fi。连上后 Wi-Fi 列表会短暂出现 MUS4-<设备IP>（约 60 秒后 AP 关闭）'" in source
 
 
 def test_boot_button_long_press_clears_sta_and_restores_ap_without_restart():
@@ -3631,7 +3631,7 @@ def test_web_console_sta_failure_uses_page_modal_and_waits_for_result():
     ).group("body")
     # v1.7.46：引导文案走 i18n，Wi-Fi 列表/MUS4-<IP> 在字典值里
     assert "staNotice.textContent=t('wifi.staConnecting')" in save_prompt_body
-    assert "Wi-Fi 列表中查看名为 MUS4-" in source
+    assert "Wi-Fi 列表会短暂出现 MUS4-" in source
     assert wait_body.index("staNotice.textContent=t('wifi.staConnected')") < wait_body.index("await refreshStatus();cmd.value=''")
 
 

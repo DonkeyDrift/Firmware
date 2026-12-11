@@ -191,7 +191,9 @@ def test_shared_host_wifi_strings_are_pod_buffers():
     assert "hostWifiStatus = String(" not in sketch
     assert "hostReportedIp = String(" not in sketch
     assert "strlcpy(hostWifiStatus, " in sketch_handle_serial2
-    assert "strlcpy(hostReportedIp, " in sketch_handle_serial2
+    # v1.10.42（Issue #270）：hostReportedIp 写入收敛到 setHostReportedIp
+    # 统一入口（校验 + NVS 持久化），handleSerial2 不再直接 strlcpy
+    assert "setHostReportedIp(line + 7)" in sketch_handle_serial2
 
 
 def test_webdata_ring_publisher_and_reader_use_critical_section_snapshot():

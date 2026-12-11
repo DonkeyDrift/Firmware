@@ -295,7 +295,9 @@ def test_firmware_version_is_current_and_changelog_is_ordered():
     build_info = BUILD_INFO.read_text(encoding="utf-8")
     changelog = CHANGELOG.read_text(encoding="utf-8")
 
-    assert '#define MUS4_FIRMWARE_VERSION "v1.10.41"' in build_info
+    assert '#define MUS4_FIRMWARE_VERSION "v1.10.42"' in build_info
+    assert "v1.10.42" in changelog
+    assert "v1.10.41" in changelog
     assert "v1.10.21" in changelog
     assert "v1.10.22" in changelog
     assert "v1.10.23" in changelog
@@ -667,10 +669,10 @@ def test_host_ip_report_channel():
     server = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleServer.cpp").read_text(encoding="utf-8")
     assets = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleAssets.h").read_text(encoding="utf-8")
 
-    # 固件侧：HOSTIP| 帧处理 + IPv4 严格校验
+    # 固件侧：HOSTIP| 帧处理 + IPv4 严格校验（v1.10.42 起经 setHostReportedIp 统一入口）
     assert 'strncmp(line, "HOSTIP|", 7)' in sketch
     assert "isValidIpv4Text(line + 7)" in sketch
-    assert "hostReportedIpMs = millis();" in sketch
+    assert "setHostReportedIp(line + 7)" in sketch
 
     # 状态输出：host_ip / host_ip_age_s 字段与运行时存储
     # v1.10.17：hostReportedIp 改 char[20]，STATUS printf 直接作 %s 参数
@@ -704,11 +706,24 @@ def test_wifi_hostip_report_endpoint():
     assert "static void handleWifiWebHostIpSet()" in server
     assert 'wifiWebServer.arg("key") != "donkey-hostip"' in server
     assert "isValidHostIpv4Text(ip)" in server
-    assert "strlcpy(hostReportedIp, ip.c_str(), sizeof(hostReportedIp));" in server
+    assert "setHostReportedIp(ip.c_str());" in server
     assert "hostReportedIpMs = millis();" in server
     assert "ACK:HOSTIP_OK" in server
     assert "NACK:INVALID_IP" in server
     assert "NACK:FORBIDDEN" in server
+
+    # v1.10.42（Issue #270）：统一入口 + NVS 持久化——重启后恢复、
+    # 值未变不写 NVS，setupWebConsoleServer 启动时加载
+    assert "void setHostReportedIp(const char* ip)" in server
+    assert "static void loadHostReportedIpPreference()" in server
+    assert "static void saveHostReportedIpPreference(const String& ip)" in server
+    assert 'static const char HOSTIP_NVS_NS[] = "webui";' in server
+    assert 'static const char HOSTIP_NVS_KEY[] = "hostip";' in server
+    assert 'prefs.getString(HOSTIP_NVS_KEY, "")' in server
+    assert "prefs.putString(HOSTIP_NVS_KEY, ip);" in server
+    assert "loadHostReportedIpPreference();" in server
+    assert "const bool changed = (value != String(hostReportedIp));" in server
+    assert "if (changed)" in server
 
     # 既有 Serial2 HOSTIP 通道保持
     sketch = MUS4_SKETCH.read_text(encoding="utf-8")

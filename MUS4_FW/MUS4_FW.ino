@@ -504,11 +504,11 @@ void handleSerial2()
             else if (strncmp(line, "HOSTIP|", 7) == 0)
             {
                 // 上位机周期上报自身局域网 IP：HOSTIP|<ipv4>
-                extern unsigned long hostReportedIpMs;
+                // 统一入口 setHostReportedIp 校验并持久化 NVS（Issue #270），
+                // 使 DC 顶栏 Donkey/DonkeyDrifter 链接重启后首屏即为 IP
                 if (isValidIpv4Text(line + 7))
                 {
-                    strlcpy(hostReportedIp, line + 7, sizeof(hostReportedIp));
-                    hostReportedIpMs = millis();
+                    setHostReportedIp(line + 7);
                     appendWebLog("serial2", String("HOST-IP: ") + hostReportedIp);
                 }
             }

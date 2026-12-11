@@ -145,7 +145,8 @@ char hostWifiSsid[40] = "";
 char hostWifiIp[20] = "";
 char hostWifiError[80] = "";
 
-// 上位机周期上报的自身局域网 IP（Serial2 HOSTIP|<ipv4> 帧，仅运行时保存）
+// 上位机周期上报的自身局域网 IP（Serial2 HOSTIP|<ipv4> 帧与 WiFi
+// /api/hostip 共用；经 setHostReportedIp 持久化 NVS，重启后恢复）
 char hostReportedIp[20] = "";
 unsigned long hostReportedIpMs = 0;
 
@@ -1505,6 +1506,68 @@ static bool isValidHostIpv4Text(const String& value)
     return octets == 3 && digits > 0;
 }
 
+// ── 上位机 IP 持久化（Issue #270） ─────────────────────────────────
+// DC 顶栏 Donkey/DonkeyDrifter 入口在拿到合法 host_ip 前默认 mDNS 主机名
+// （tony007.local），不支持 mDNS 的客户端会打不开（This site can't be
+// reached）；上位机 HOSTIP 上报周期 30s，ESP32 重启后有失效窗口期。
+// 持久化 NVS 后重启即可恢复，首屏 /api/status 立即带 host_ip，页面
+// 加载即把链接改写为 IP。值未变化不写 NVS——30s 周期上报不得磨损 NVS。
+
+static const char HOSTIP_NVS_NS[] = "webui";
+static const char HOSTIP_NVS_KEY[] = "hostip";
+
+static void loadHostReportedIpPreference()
+{
+    Preferences prefs;
+    if (!prefs.begin(HOSTIP_NVS_NS, true))
+    {
+        return;
+    }
+    String ip = prefs.getString(HOSTIP_NVS_KEY, "");
+    prefs.end();
+    ip.trim();
+    if (isValidHostIpv4Text(ip))
+    {
+        strlcpy(hostReportedIp, ip.c_str(), sizeof(hostReportedIp));
+        // age 从本次启动起算：首屏即“新鲜”，无需等待下一次上报
+        hostReportedIpMs = millis();
+    }
+}
+
+static void saveHostReportedIpPreference(const String& ip)
+{
+    Preferences prefs;
+    if (!prefs.begin(HOSTIP_NVS_NS, false))
+    {
+        return;
+    }
+    prefs.putString(HOSTIP_NVS_KEY, ip);
+    prefs.end();
+}
+
+// 统一入口：Serial2 HOSTIP|<ipv4> 帧与 WiFi /api/hostip 共用。
+// 校验通过才更新；值变化才写 NVS（防 30s 周期上报磨损）。
+void setHostReportedIp(const char* ip)
+{
+    if (!ip || !*ip)
+    {
+        return;
+    }
+    String value(ip);
+    value.trim();
+    if (!isValidHostIpv4Text(value))
+    {
+        return;
+    }
+    const bool changed = (value != String(hostReportedIp));
+    strlcpy(hostReportedIp, value.c_str(), sizeof(hostReportedIp));
+    hostReportedIpMs = millis();
+    if (changed)
+    {
+        saveHostReportedIpPreference(value);
+    }
+}
+
 static void handleWifiWebHostIpSet()
 {
     unsigned long startedMs = millis();
@@ -1524,8 +1587,7 @@ static void handleWifiWebHostIpSet()
         recordWifiWebHandlerDt(startedMs, wifiWebCommandMaxDtMs);
         return;
     }
-    strlcpy(hostReportedIp, ip.c_str(), sizeof(hostReportedIp));
-    hostReportedIpMs = millis();
+    setHostReportedIp(ip.c_str());
     appendWebLog("web", String("HOST-IP: ") + String(hostReportedIp));
     sendWifiWebApiHeaders();
     wifiWebSendGuardedString(200, "text/plain", "ACK:HOSTIP_OK\n");
@@ -2251,6 +2313,9 @@ void setupWebConsoleServer()
     wifiWebServer.onNotFound(handleWifiWebCaptivePortalNotFound);
     // Load the persisted Web UI language preference once at server init (default: auto)
     loadWebUiLanguagePreference();
+    // 恢复上位机上报的局域网 IP（Issue #270）：重启后 DC 顶栏 Donkey /
+    // DonkeyDrifter 链接首屏即用 IP，不等下一次 30s 周期上报
+    loadHostReportedIpPreference();
     wifiWebServer.begin();
 #if WIFI_WEB_TASK_ENABLED
     // v1.10.17：在 server.begin() 之后创建驱动任务，保证路由注册与监听先就绪。

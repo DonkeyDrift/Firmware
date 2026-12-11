@@ -1,3 +1,14 @@
+## 2026-12-11 v1.10.42
+
+- fix(DC): Donkey/DonkeyDrifter 入口 host_ip 持久化 NVS，重启后首屏即用 IP 链接（Issue #270）
+  - 背景：用户从 Drifter Console 顶栏点 Donkey/DonkeyDrifter 打不开，浏览器报 “This site can’t be reached”。入口默认 href 是 `http://tony007.local:8090/...`，仅当 `/api/status` 有合法 `host_ip` 才改写为 IP（#262）；`hostReportedIp` 此前仅存 RAM，ESP32 重启清零，上位机 30s 上报到达前存在 mDNS 失效窗口，不支持 mDNS 的客户端（Windows/Android）直接打不开。
+  - `libraries/mus4_web/src/WebConsoleServer.cpp`：新增 `loadHostReportedIpPreference()` / `saveHostReportedIpPreference()`（NVS 命名空间 `webui`、键 `hostip`，与 lang/ledblink 同模式）；新增统一入口 `setHostReportedIp(const char*)`——校验 IPv4 → 更新 RAM → 值未变不写 NVS（防 30s 周期上报磨损）；`setupWebConsoleServer()` 启动时恢复，`host_ip_age_s` 从本次启动起算；WiFi `/api/hostip` 改走统一入口。
+  - `MUS4_FW.ino`：Serial2 `HOSTIP|<ipv4>` 帧解析改走 `setHostReportedIp`，删除块内冗余 extern。
+  - `libraries/mus4_web/src/WebConsoleServer.h`：导出 `setHostReportedIp` 声明。
+  - `libraries/mus4_core/src/BuildInfo.h`：版本升至 v1.10.42。
+  - `tests/test_firmware_feature_flags.py`：版本断言升至 v1.10.42；host_ip 通道断言更新为统一入口与 NVS 持久化；CHANGELOG 链补 v1.10.42。
+  - 验证：`python3 -m pytest MUS4_FW/tests/` 全绿；boardB 编译见 PR CI 与本机编译记录；实车验证（Tony 车 boardB）待 TONY007/ESP32 恢复在线后补：重启 ESP32 后立即打开 DC，顶栏链接即 IP、点击直达。
+
 ## 2026-12-10 v1.10.41
 
 - refactor(DC): 精简 Drifter Console 页面文案——无信息量的长说明压成短句（文案类重构，直接处理）

@@ -295,8 +295,8 @@ def test_firmware_version_is_current_and_changelog_is_ordered():
     build_info = BUILD_INFO.read_text(encoding="utf-8")
     changelog = CHANGELOG.read_text(encoding="utf-8")
 
-    assert '#define MUS4_FIRMWARE_VERSION "v1.10.42"' in build_info
-    assert "v1.10.42" in changelog
+    assert '#define MUS4_FIRMWARE_VERSION "v1.10.43"' in build_info
+    assert "v1.10.43" in changelog
     assert "v1.10.41" in changelog
     assert "v1.10.21" in changelog
     assert "v1.10.22" in changelog
@@ -1204,12 +1204,10 @@ def test_firmware_config_centralizes_core_compile_time_defaults():
 
 
 def test_cloud_report_url_has_in_repo_default_not_only_gitignored_secret():
-    """「找小车」上报地址保留仓库内默认值；开关已停用（2026-11-30）。
+    """Find DKC 使用新的持久化 API；默认地址必须在仓库内并默认启用。
 
-    域名 find-dkc.pages.dev 的权威 DNS 已无记录，用户确认功能不要了；开关关闭后
-    CloudReporter.cpp 走 #else 空操作。保留库与默认地址 dormant，日后恢复服务
-    直接取消注释即可；v1.8.77 的教训（地址只放 gitignore 导致整块被编译掉）仍
-    要求默认地址在仓库内。
+    v1.8.77 的教训（地址只放 gitignore 导致整块被编译掉）仍要求默认地址
+    在仓库内，干净 worktree 编译出的 boardB 固件也必须具备上报能力。
     """
     config = (
         PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "FirmwareConfig.h"
@@ -1219,11 +1217,9 @@ def test_cloud_report_url_has_in_repo_default_not_only_gitignored_secret():
     ).read_text(encoding="utf-8")
     sketch = MUS4_SKETCH.read_text(encoding="utf-8")
 
-    # 开关已注释（dormant），不再发起 HTTPS 上报
-    assert re.search(r"^\s*//\s*#define ENABLE_CLOUD_REPORT", config, re.MULTILINE)
-    assert not re.search(r"^\s*#define ENABLE_CLOUD_REPORT", config, re.MULTILINE)
-    # 默认地址与库代码保留（日后恢复服务用）
-    assert '#define CLOUD_REPORT_URL_DEFAULT "https://find-dkc.pages.dev/report"' in config
+    assert re.search(r"^\s*#define ENABLE_CLOUD_REPORT", config, re.MULTILINE)
+    assert not re.search(r"^\s*//\s*#define ENABLE_CLOUD_REPORT", config, re.MULTILINE)
+    assert '#define CLOUD_REPORT_URL_DEFAULT "https://find-dkc-api.netlify.app/report"' in config
     assert '#include "FirmwareConfig.h"' in reporter
     assert re.search(
         r"#ifndef\s+CLOUD_REPORT_URL\s*\n#define\s+CLOUD_REPORT_URL\s+CLOUD_REPORT_URL_DEFAULT",

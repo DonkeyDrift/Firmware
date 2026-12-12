@@ -1,7 +1,7 @@
 #pragma once
 // CloudReporter.h — 「找小车」云端心跳上报
 //
-// ESP32 连上家里 Wi-Fi 拿到 IP 后立即向 Cloudflare Pages Functions 上报一次，
+// ESP32 连上家里 Wi-Fi 拿到 IP 后立即向 Find DKC 的 Netlify API 上报一次，
 // 之后每 5 分钟心跳上报一次自己的局域网 IP，供网页「找 Donkey Car」查询；
 // DHCP 换 IP 时立即补报（同样受低堆门限保护）。
 //
@@ -14,7 +14,7 @@
 // 上报仍在独立 core0 worker（栈按实测高水位收敛为 8KB），每次回传堆水位、
 // 最大连续块、栈高水位与下次间隔（heap=/min_heap8=/max_blk=/stack_hwm=/next=）。
 //
-// 默认关闭：需在 FirmwareConfig.h 打开 ENABLE_CLOUD_REPORT。上报地址默认取
+// 默认启用：FirmwareConfig.h 打开 ENABLE_CLOUD_REPORT。上报地址默认取
 // FirmwareConfig.h 的 CLOUD_REPORT_URL_DEFAULT（公开端点），可在本机
 // WirelessSecrets.h 里用 CLOUD_REPORT_URL 覆盖。
 

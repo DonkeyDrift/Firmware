@@ -1,3 +1,12 @@
+## 2026-12-12 v1.10.43
+
+- feat(cloud): Find DKC 恢复车载心跳并迁移到 GitHub Pages 配套 Netlify API（Issue #272）
+  - 用户需求：打开固定公网网址即可查到附近 Donkey Car / DonkeyDrift 并直接进入控制台，无需先知道 IP。
+  - `FirmwareConfig.h`：重新启用 `ENABLE_CLOUD_REPORT`；默认上报地址改为 `https://find-dkc-api.netlify.app/report`。新 API 使用 Functions + 强一致 Blobs，保留原有 `/report` 协议、同网络过滤与在线窗口。
+  - `WirelessSecrets.example.h`、CloudReporter 注释、库说明和串口功能文档同步新地址；本地 `CLOUD_REPORT_URL` 覆盖能力保留。
+  - `BuildInfo.h`：版本升至 v1.10.43；功能标志测试改为默认启用与新地址，并继续约束干净 worktree 可编译上报能力。
+  - 验证：新测试在旧配置上失败，修改后通过；固件全量 494 passed + 1 skipped + 31 subtests；boardB 编译通过，`MUS4_FW_boardB.bin` 实测含 v1.10.43 与新 API、不含旧上报地址。实车 OTA 结果在合并前补齐。
+
 ## 2026-12-11 v1.10.42
 
 - fix(DC): Donkey/DonkeyDrifter 入口 host_ip 持久化 NVS，重启后首屏即用 IP 链接（Issue #270）

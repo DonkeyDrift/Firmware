@@ -244,7 +244,7 @@ v1.7.33 起所有上行帧拼入**单一 512 字节栈缓冲后一次 `serialTel
 | `ENABLE_WIFI_CONSOLE` | **开** | WiFi TCP/HTTP 控制台、Web 日志、DEV 模式、OTA、云上报等的前提 |
 | `ENABLE_WIFI_WEBSOCKET_TELEMETRY` | **开**（随上者联动） | 端口 81 WS 二进制遥测 |
 | `ENABLE_AUTH_SERVICE` | **开** | eFuse 身份识别命令（CMD:READ_HW_ID 等），Serial2 与所有串口可用 |
-| `ENABLE_CLOUD_REPORT` | **开** | 「找小车」上报：STA 联网后 POST `{"device_id","lan_ip","hostname","version"}` 到 `CLOUD_REPORT_URL_DEFAULT`（find-dkc.pages.dev/report；本地 `WirelessSecrets.h` 可覆盖 URL） |
+| `ENABLE_CLOUD_REPORT` | **开** | 「找小车」上报：STA 联网后 POST `{"device_id","lan_ip","hostname","version"}` 到 `CLOUD_REPORT_URL_DEFAULT`（find-dkc-api.netlify.app/report；本地 `WirelessSecrets.h` 可覆盖 URL） |
 | `DISABLE_WIFI_NAME_DISCOVERY` | **开** | 关闭 mDNS/NetBIOS/LLMNR 主机名发现（弱网下多播风暴会挤掉 WS 曲线/日志通道） |
 | `ENABLE_GAMEPAD_MODE` | 关（`ENABLE_WIFI_CONSOLE` 打开时自动关闭） | BLE 手柄 |
 | `ENABLE_DIAGNOSTIC_COMMANDS` | 关（注释） | FILTER_TEST 单元测试等诊断命令 |
@@ -302,7 +302,7 @@ TCP:2323 / Web:80 命令 ──▶ processWirelessConsoleLine ─▶ dispatch   
                                                     │
                                                     └─▶ WebLogBuffer(64+64) ─▶ /api/log + WS log 实时推送
 mus4Log[source] ──▶ target=WEB: appendWebLog / target=SERIAL: Serial0 println
-CloudReporter ──▶ find-dkc.pages.dev/report（5min 心跳）
+CloudReporter ──▶ find-dkc-api.netlify.app/report（5min 心跳）
 ```
 
 ---

@@ -38,7 +38,7 @@
 //     但连续块不足打「wait low-frag window」（等待安静期自然去碎片后按
 //     60s→120s→300s 阶梯复查门限，不无限硬试）。
 //
-// 默认关闭：仅当 FirmwareConfig.h 定义 ENABLE_CLOUD_REPORT 时才编译真实逻辑。
+// 功能开关：仅当 FirmwareConfig.h 定义 ENABLE_CLOUD_REPORT 时才编译真实逻辑。
 
 #include "CloudReporter.h"
 
@@ -289,7 +289,7 @@ static ReportAttemptResult reportNow(WiFiClientSecure& client, HTTPClient& http,
         return result;
     }
     http.addHeader("Content-Type", "application/json");
-    // Cloudflare 会拦截默认的 ESP32 HTTPClient UA（403），伪装成浏览器 UA 才能通过。
+    // 使用浏览器兼容 UA，与 DonkeyDrift 主机上报请求保持一致。
     http.addHeader("User-Agent", "Mozilla/5.0 (ESP32) DonkeyDrift-FindCar/1.0");
 
     result.httpCode = http.POST(body);

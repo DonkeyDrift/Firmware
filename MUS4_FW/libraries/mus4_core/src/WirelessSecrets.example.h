@@ -8,4 +8,4 @@
 // 因此本文件缺省也不影响「一键找车」；只有要指向自建端点时才取消注释并填入真实 URL。
 // 不再需要 token（网页公开查询）。
 // 注意：本文件会被复制为 WirelessSecrets.h 后才参与编译，且 WirelessSecrets.h 不入库。
-// #define CLOUD_REPORT_URL "https://find-dkc.pages.dev/report"
+// #define CLOUD_REPORT_URL "https://find-dkc-api.netlify.app/report"

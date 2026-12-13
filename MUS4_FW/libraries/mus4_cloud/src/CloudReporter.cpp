@@ -1,8 +1,11 @@
 // CloudReporter.cpp — 「找小车」云端心跳上报实现
 //
+// 优先经 hostReportedIp 走局域网 HTTP 中继，避免 ESP32 承担 TLS/HTTP 峰值；
+// 无主机信息时才直连 Cloudflare HTTPS（下述 TLS 内存语义仅用于直连回退）。
+//
 // 依赖：
 //   - WiFi（STA 已连接并取得局域网 IP）
-//   - HTTPClient + WiFiClientSecure（由独立 FreeRTOS worker 执行同步 HTTPS POST）
+//   - HTTPClient + WiFiClientSecure（由独立 FreeRTOS worker 执行同步 POST）
 //   - AuthService::getHardwareId()（eFuse MAC 派生的 12 位小写十六进制硬件 ID）
 //   - BuildInfo.h 的 MUS4_FIRMWARE_VERSION（版本字段）
 //
@@ -52,6 +55,7 @@
 #include "AuthService.h"
 #include "FirmwareConfig.h"
 #include "Mus4Log.h"
+#include "HostIp.h"
 
 namespace mus4cloud {
 static SemaphoreHandle_t s_sharedTlsMutex = nullptr;
@@ -183,12 +187,16 @@ static uint32_t reportResultMaxAlloc8 = 0;
 static uint32_t reportResultStackHwmBytes = 0;
 static unsigned long reportResultNextIntervalMs = 0;
 static unsigned int reportResultConsecutiveFailures = 0;
+static int reportResultTlsError = 0;
+static char reportResultTlsErrorText[96] = {};
 
 struct ReportAttemptResult {
     bool beginFailed;
     bool skippedLowHeap;     // 冷态重建 free8 地板不达标，本次零分配跳过
     bool skippedFrag;        // 冷态重建 free8 足够但 maxAlloc8 连续块不足，零分配跳过（等待安静期去碎片）
     int httpCode;
+    int tlsError;
+    char tlsErrorText[96];
     uint32_t freeHeapAfter;   // 本次上报结束后的 free_heap 实测（INTERNAL 口径）
     uint32_t minFreeHeap;     // 开机以来最低 free_heap 实测（INTERNAL 口径，沿用旧字段）
     uint32_t minFreeHeap8;    // 开机以来 DRAM(8BIT) 池最低水位——与 STATUS min_free_heap 同源
@@ -277,13 +285,22 @@ static String buildReportBody(const String& hostname)
     return body;
 }
 
+static String reportUrl()
+{
+    if (hostReportedIp[0] != '\0') {
+        return String("http://") + hostReportedIp + ":8090/api/findcar/relay/report";
+    }
+    return CLOUD_REPORT_URL;
+}
+
 /// 在 cloud worker 上下文执行一次同步 HTTPS POST，结果只以 POD 返回。
 static ReportAttemptResult reportNow(WiFiClientSecure& client, HTTPClient& http, const String& hostname)
 {
     ReportAttemptResult result = {};
     String body = buildReportBody(hostname);
 
-    if (!http.begin(client, CLOUD_REPORT_URL)) {
+    const String url = reportUrl();
+    if (!http.begin(client, url)) {
         http.end();
         result.beginFailed = true;
         return result;
@@ -293,6 +310,7 @@ static ReportAttemptResult reportNow(WiFiClientSecure& client, HTTPClient& http,
     http.addHeader("User-Agent", "Mozilla/5.0 (ESP32) DonkeyDrift-FindCar/1.0");
 
     result.httpCode = http.POST(body);
+    result.tlsError = client.lastError(result.tlsErrorText, sizeof(result.tlsErrorText));
     http.end();
     return result;
 }
@@ -418,6 +436,8 @@ static void cloudReportTask(void* parameter)
             reportResultStackHwmBytes = result.stackHwmBytes;
             reportResultNextIntervalMs = result.nextIntervalMs;
             reportResultConsecutiveFailures = result.consecutiveFailures;
+            reportResultTlsError = result.tlsError;
+            strlcpy(reportResultTlsErrorText, result.tlsErrorText, sizeof(reportResultTlsErrorText));
             reportResultPending = true;
             portEXIT_CRITICAL(&reportResultMux);
         }
@@ -441,6 +461,8 @@ static void emitPendingReportLog()
     uint32_t stackHwmBytes = 0;
     unsigned long nextIntervalMs = 0;
     unsigned int consecutiveFailures = 0;
+    int tlsError = 0;
+    char tlsErrorText[96] = {};
 
     portENTER_CRITICAL(&reportResultMux);
     if (!reportResultPending) {
@@ -459,6 +481,8 @@ static void emitPendingReportLog()
     stackHwmBytes = reportResultStackHwmBytes;
     nextIntervalMs = reportResultNextIntervalMs;
     consecutiveFailures = reportResultConsecutiveFailures;
+    tlsError = reportResultTlsError;
+    strlcpy(tlsErrorText, reportResultTlsErrorText, sizeof(tlsErrorText));
     reportResultPending = false;
     portEXIT_CRITICAL(&reportResultMux);
 
@@ -492,6 +516,9 @@ static void emitPendingReportLog()
                  (unsigned)freeHeapAfter, (unsigned)minFreeHeap, (unsigned)minFreeHeap8,
                  (unsigned)maxAlloc8, (unsigned)stackHwmBytes,
                  nextSec, consecutiveFailures);
+        if (httpCode < 0) {
+            mus4Logf("cloud", "tls_error=%d %s", tlsError, tlsErrorText);
+        }
     }
 }
 
@@ -522,7 +549,7 @@ void update()
     );
     if (created == pdPASS) {
         reportTaskStarted = true;
-        mus4Logf("cloud", "report armed: %s", CLOUD_REPORT_URL);
+        mus4Logf("cloud", "report armed: %s", reportUrl().c_str());
     }
 }
 

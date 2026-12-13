@@ -174,11 +174,13 @@ def test_shared_host_wifi_strings_are_pod_buffers():
     server = SERVER.read_text(encoding="utf-8")
     server_h = SERVER_H.read_text(encoding="utf-8")
     sketch = SKETCH.read_text(encoding="utf-8")
+    host_ip_h = (PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "HostIp.h").read_text(encoding="utf-8")
 
     assert "char hostWifiStatus[" in server_h
-    assert "char hostReportedIp[" in server_h
+    assert '#include "HostIp.h"' in server_h
+    assert "char hostReportedIp[" in host_ip_h
     assert "extern char hostWifiStatus[" in server_h
-    assert "extern char hostReportedIp[" in server_h
+    assert "extern char hostReportedIp[" in host_ip_h
 
     for name in ("hostWifiStatus", "hostWifiSsid", "hostWifiIp", "hostWifiError", "hostReportedIp"):
         assert f"String {name}" not in server, f"{name} 必须是 char 数组而非 String"

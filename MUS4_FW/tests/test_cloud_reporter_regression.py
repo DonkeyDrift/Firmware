@@ -103,7 +103,7 @@ def test_tls_epoch_lifecycle_resident_with_explicit_teardown():
     # reportNow 内部顺序：begin 成功才 POST，POST 之后必须 end() 再返回
     #（begin 失败分支里还有一处前置 http.end() 清理，属正常防御，取 POST 之后那处）
     attempt = _function_block(source, "static ReportAttemptResult reportNow(")
-    begin = attempt.index("http.begin(client, CLOUD_REPORT_URL)")
+    begin = attempt.index("http.begin(client, url)")
     post = attempt.index("result.httpCode = http.POST(body);")
     end = attempt.index("http.end();", post)
     assert begin < post < end

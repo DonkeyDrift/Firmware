@@ -295,8 +295,8 @@ def test_firmware_version_is_current_and_changelog_is_ordered():
     build_info = BUILD_INFO.read_text(encoding="utf-8")
     changelog = CHANGELOG.read_text(encoding="utf-8")
 
-    assert '#define MUS4_FIRMWARE_VERSION "v1.10.43"' in build_info
-    assert "v1.10.43" in changelog
+    assert '#define MUS4_FIRMWARE_VERSION "v1.10.45"' in build_info
+    assert "v1.10.45" in changelog
     assert "v1.10.41" in changelog
     assert "v1.10.21" in changelog
     assert "v1.10.22" in changelog
@@ -667,6 +667,7 @@ def test_host_ip_report_channel():
 
     sketch = MUS4_SKETCH.read_text(encoding="utf-8")
     server = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleServer.cpp").read_text(encoding="utf-8")
+    host_ip = (PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "HostIp.cpp").read_text(encoding="utf-8")
     assets = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleAssets.h").read_text(encoding="utf-8")
 
     # 固件侧：HOSTIP| 帧处理 + IPv4 严格校验（v1.10.42 起经 setHostReportedIp 统一入口）
@@ -676,7 +677,7 @@ def test_host_ip_report_channel():
 
     # 状态输出：host_ip / host_ip_age_s 字段与运行时存储
     # v1.10.17：hostReportedIp 改 char[20]，STATUS printf 直接作 %s 参数
-    assert 'char hostReportedIp[20] = "";' in server
+    assert 'char hostReportedIp[20] = "";' in host_ip
     assert "host_ip=%s host_ip_age_s=%lu" in server
     assert "hostReportedIp.c_str()" not in server
     assert "\n        hostReportedIp,\n" in server
@@ -1219,7 +1220,7 @@ def test_cloud_report_url_has_in_repo_default_not_only_gitignored_secret():
 
     assert re.search(r"^\s*#define ENABLE_CLOUD_REPORT", config, re.MULTILINE)
     assert not re.search(r"^\s*//\s*#define ENABLE_CLOUD_REPORT", config, re.MULTILINE)
-    assert '#define CLOUD_REPORT_URL_DEFAULT "https://find-dkc-api.netlify.app/report"' in config
+    assert '#define CLOUD_REPORT_URL_DEFAULT "https://find-dkc-eok.pages.dev/report"' in config
     assert '#include "FirmwareConfig.h"' in reporter
     assert re.search(
         r"#ifndef\s+CLOUD_REPORT_URL\s*\n#define\s+CLOUD_REPORT_URL\s+CLOUD_REPORT_URL_DEFAULT",
@@ -1231,6 +1232,32 @@ def test_cloud_report_url_has_in_repo_default_not_only_gitignored_secret():
     # 上报节奏常量保留（dormant 代码，日后恢复用）
     assert "CLOUD_REPORT_INTERVAL_MS = 300000UL" in reporter
     assert "CLOUD_REPORT_RETRY_MS = 60000UL" in reporter
+
+
+def test_cloud_report_logs_tls_error_details():
+    reporter = (
+        PROJECT_ROOT / "libraries" / "mus4_cloud" / "src" / "CloudReporter.cpp"
+    ).read_text(encoding="utf-8")
+
+    assert "client.lastError(result.tlsErrorText" in reporter
+    assert "reportResultTlsErrorText" in reporter
+    assert "tls_error=%d %s" in reporter
+
+
+def test_cloud_report_prefers_host_ip_http_relay():
+    reporter = (
+        PROJECT_ROOT / "libraries" / "mus4_cloud" / "src" / "CloudReporter.cpp"
+    ).read_text(encoding="utf-8")
+    web_header = (
+        PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleServer.h"
+    ).read_text(encoding="utf-8")
+
+    assert (PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "HostIp.h").is_file()
+    assert '#include "HostIp.h"' in reporter
+    assert '#include "HostIp.h"' in web_header
+    assert 'String("http://") + hostReportedIp + ":8090/api/findcar/relay/report"' in reporter
+    assert "const String url = reportUrl();" in reporter
+    assert "http.begin(client, url)" in reporter
 
 
 def test_cloud_report_retry_policy_is_bounded_and_ip_change_cannot_spin():

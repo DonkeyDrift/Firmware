@@ -1,4 +1,5 @@
 #include "WebConsoleServer.h"
+#include "HostIp.h"
 
 #ifdef ENABLE_WIFI_CONSOLE
 
@@ -144,11 +145,6 @@ char hostWifiStatus[32] = "IDLE";
 char hostWifiSsid[40] = "";
 char hostWifiIp[20] = "";
 char hostWifiError[80] = "";
-
-// 上位机周期上报的自身局域网 IP（Serial2 HOSTIP|<ipv4> 帧与 WiFi
-// /api/hostip 共用；经 setHostReportedIp 持久化 NVS，重启后恢复）
-char hostReportedIp[20] = "";
-unsigned long hostReportedIpMs = 0;
 
 // OTA 槽位身份缓存助手，定义在本文件 OTA 段（见「OTA 双启动槽位」注释块）
 static const char* otherSlotKind();

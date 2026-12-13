@@ -92,8 +92,8 @@ def test_tls_epoch_lifecycle_resident_with_explicit_teardown():
     assert worker.index("http.setConnectTimeout(") < loop_start
 
     # 每一跳（无论成败）都整体释放，杜绝复用陈旧 keep-alive 会话
-    assert "client.stop();" in worker
-    stop_idx = worker.index("client.stop();")
+    assert "activeClient->stop();" in worker
+    stop_idx = worker.index("activeClient->stop();")
     assert stop_idx > loop_start  # stop 在循环内，不在构造处
     # 会话健康标志每跳均清零，下一次在门限保护下新建会话
     assert "epochHealthy = true;" not in worker
@@ -102,8 +102,8 @@ def test_tls_epoch_lifecycle_resident_with_explicit_teardown():
 
     # reportNow 内部顺序：begin 成功才 POST，POST 之后必须 end() 再返回
     #（begin 失败分支里还有一处前置 http.end() 清理，属正常防御，取 POST 之后那处）
-    attempt = _function_block(source, "static ReportAttemptResult reportNow(")
-    begin = attempt.index("http.begin(client, CLOUD_REPORT_URL)")
+    attempt = _function_block(source, "static ReportAttemptResult reportNow(Client&")
+    begin = attempt.index("http.begin(client, url)")
     post = attempt.index("result.httpCode = http.POST(body);")
     end = attempt.index("http.end();", post)
     assert begin < post < end
@@ -152,7 +152,7 @@ def test_cold_rebuild_gate_constants_and_zero_alloc_skip():
 
     # 冷态门限判断先于发起尝试；低堆/碎片走独立分支：零网络动作，POD 回传
     gate_check = worker.index("reportHeapGateOk(")
-    attempt_call = worker.index("reportNow(client, http, hostname)")
+    attempt_call = worker.index("reportNow(*activeClient, http, hostname, useTls)")
     assert gate_check < attempt_call
     assert "result.skippedLowHeap = true;" in worker
     assert "result.skippedFrag = true;" in worker

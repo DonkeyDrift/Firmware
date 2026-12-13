@@ -1,7 +1,8 @@
 #pragma once
 // CloudReporter.h — 「找小车」云端心跳上报
 //
-// ESP32 连上家里 Wi-Fi 拿到 IP 后立即向 Find DKC 的 Netlify API 上报一次，
+// ESP32 优先经 hostReportedIp 的局域网 HTTP 中继上报，无主机信息时才直连
+// Cloudflare Pages API，避免 TLS/HTTP 峰值导致看门狗重启；
 // 之后每 5 分钟心跳上报一次自己的局域网 IP，供网页「找 Donkey Car」查询；
 // DHCP 换 IP 时立即补报（同样受低堆门限保护）。
 //

@@ -184,8 +184,8 @@ def test_cloud_tls_session_resident_epoch_with_release_on_failure():
     assert worker.count("WiFiClientSecure client;") == 1
     assert worker.count("HTTPClient http;") == 1
     # 失败分支显式整体释放(纪元终结),stop 位于循环内而非构造处
-    assert "client.stop();" in worker
-    assert worker.index("client.stop();") > loop_start
+    assert "activeClient->stop();" in worker
+    assert worker.index("activeClient->stop();") > loop_start
 
 
 def test_cloud_report_cadence_and_retry_semantics_unchanged():

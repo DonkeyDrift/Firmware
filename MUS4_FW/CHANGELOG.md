@@ -1,3 +1,28 @@
+## 2026-12-13 v1.10.46
+
+- fix(cloud): HTTP 中继与 HTTPS 直连分别使用 WiFiClient / WiFiClientSecure（Issue #274 / DonkeyDrift#734）
+  - v1.10.45 中继仍返回 -1：普通 HTTP 也错误复用了 WiFiClientSecure。改为基类指针按 URL 选择客户端——`http://` 使用 plainClient，HTTPS 才使用 secure client；POST 后统一 stop 释放。
+  - TLS 错误诊断仅在 HTTPS 路径启用；HTTP 中继不再承担 TLS 状态与内存语义。
+  - `BuildInfo.h`：版本升至 v1.10.46；新增 plainClient/activeClient 契约断言，全量测试与 boardB 编译验证。
+  - 实车验证：HTTP OTA 后 v1.10.46 正常运行，日志 `POST /report -> 200`、网页 ESP32 在线；Linux WebSocket 实测 rc_mode=0、rc_park=1，IMU 含真实非零数据。
+
+## 2026-12-13 v1.10.45
+
+- fix(cloud): ESP32 改用 host_ip 局域网 HTTP 中继，规避 TLS/HTTP 内存峰值（Issue #274 / DonkeyDrift#734）
+  - v1.10.44 在 Netlify 与 Cloudflare 均复现上报 -1，底层 tls_error=0，且 PANIC/TASK_WDT 前内存水位降至数百字节；两次切回旧槽后改走中继架构，不再继续调 TLS 参数。
+  - `HostIp.h/.cpp`：把 hostReportedIp/hostReportedIpMs 移到 mus4_core 共享，保留现有 Serial2 与 NVS/DHCP 跟随；WebConsoleServer 引用同一组状态。
+  - `CloudReporter.cpp`：优先使用 `http://<host_ip>:8090/api/findcar/relay/report`，无主机信息时才直连 Cloudflare HTTPS；`report armed` 输出实际 URL；保留重试/退避与 TLS 错误诊断。
+  - `BuildInfo.h`：版本升至 v1.10.45；新增 host_ip 中继与 TLS 诊断契约测试。
+  - 验收门槛：launcher 中继 200、ESP32 `POST /report -> 200`、网页 ESP32 在线、Linux RC/park/IMU 正常；失败立即回退旧槽。
+
+## 2026-12-13 v1.10.44
+
+- fix(cloud): Find DKC 车载 API 改用 ESP32 已验证兼容的 Cloudflare Pages Functions（Issue #274）
+  - v1.10.43 实测 Netlify `POST /report -> -1` 并出现 TASK_WDT，已切回旧槽；本版不再继续猜测 TLS 参数，恢复原固件已验证的 Cloudflare HTTPS 路径。
+  - `FirmwareConfig.h`、`WirelessSecrets.example.h`：默认上报地址改为 `https://find-dkc-eok.pages.dev/report`；GitHub Pages 固定网页保持不变，Cloudflare 只提供 API 与 KV。
+  - `BuildInfo.h`：版本升至 v1.10.44；功能测试与文档同步。
+  - 验收门槛：boardB 编译后 OTA，必须实测 `POST /report -> 200`、网页 ESP32 在线、Linux RC/park/IMU 正常；失败立即回退旧槽。
+
 ## 2026-12-12 v1.10.43
 
 - feat(cloud): Find DKC 恢复车载心跳并迁移到 GitHub Pages 配套 Netlify API（Issue #272）

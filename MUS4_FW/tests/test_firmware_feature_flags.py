@@ -295,8 +295,8 @@ def test_firmware_version_is_current_and_changelog_is_ordered():
     build_info = BUILD_INFO.read_text(encoding="utf-8")
     changelog = CHANGELOG.read_text(encoding="utf-8")
 
-    assert '#define MUS4_FIRMWARE_VERSION "v1.10.45"' in build_info
-    assert "v1.10.45" in changelog
+    assert '#define MUS4_FIRMWARE_VERSION "v1.10.46"' in build_info
+    assert "v1.10.46" in changelog
     assert "v1.10.41" in changelog
     assert "v1.10.21" in changelog
     assert "v1.10.22" in changelog
@@ -1239,7 +1239,7 @@ def test_cloud_report_logs_tls_error_details():
         PROJECT_ROOT / "libraries" / "mus4_cloud" / "src" / "CloudReporter.cpp"
     ).read_text(encoding="utf-8")
 
-    assert "client.lastError(result.tlsErrorText" in reporter
+    assert "static_cast<WiFiClientSecure&>(client).lastError(" in reporter
     assert "reportResultTlsErrorText" in reporter
     assert "tls_error=%d %s" in reporter
 
@@ -1258,6 +1258,9 @@ def test_cloud_report_prefers_host_ip_http_relay():
     assert 'String("http://") + hostReportedIp + ":8090/api/findcar/relay/report"' in reporter
     assert "const String url = reportUrl();" in reporter
     assert "http.begin(client, url)" in reporter
+    assert "WiFiClient plainClient;" in reporter
+    assert "WiFiClient* activeClient" in reporter
+    assert 'reportUrl().startsWith("http://")' in reporter
 
 
 def test_cloud_report_retry_policy_is_bounded_and_ip_change_cannot_spin():

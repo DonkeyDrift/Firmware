@@ -293,8 +293,9 @@ static String reportUrl()
     return CLOUD_REPORT_URL;
 }
 
-/// 在 cloud worker 上下文执行一次同步 HTTPS POST，结果只以 POD 返回。
-static ReportAttemptResult reportNow(WiFiClientSecure& client, HTTPClient& http, const String& hostname)
+/// 在 cloud worker 上下文执行一次同步 POST，HTTP/HTTPS 分别使用对应客户端。
+template <typename Client>
+static ReportAttemptResult reportNow(Client& client, HTTPClient& http, const String& hostname, bool withTlsDiagnostics)
 {
     ReportAttemptResult result = {};
     String body = buildReportBody(hostname);
@@ -310,7 +311,10 @@ static ReportAttemptResult reportNow(WiFiClientSecure& client, HTTPClient& http,
     http.addHeader("User-Agent", "Mozilla/5.0 (ESP32) DonkeyDrift-FindCar/1.0");
 
     result.httpCode = http.POST(body);
-    result.tlsError = client.lastError(result.tlsErrorText, sizeof(result.tlsErrorText));
+    if (withTlsDiagnostics) {
+        result.tlsError = static_cast<WiFiClientSecure&>(client).lastError(
+            result.tlsErrorText, sizeof(result.tlsErrorText));
+    }
     http.end();
     return result;
 }
@@ -333,6 +337,7 @@ static void cloudReportTask(void* parameter)
     // 响应后无论成败都 client.stop() 归还 TLS 缓冲。这样既不把旧 keep-alive
     // 带到下一跳（实测会 -11），也不会在内存不足时反复发起 48.8KB 握手。
     WiFiClientSecure client;
+    WiFiClient plainClient;
     client.setInsecure();
     HTTPClient http;
     http.setConnectTimeout(CLOUD_REPORT_HTTP_TIMEOUT_MS);
@@ -392,7 +397,9 @@ static void cloudReportTask(void* parameter)
                 }
             }
             if (!result.skippedLowHeap && !result.skippedFrag) {
-                ReportAttemptResult attempt = reportNow(client, http, hostname);
+                const bool useTls = !reportUrl().startsWith("http://");
+                WiFiClient* activeClient = useTls ? static_cast<WiFiClient*>(&client) : &plainClient;
+                ReportAttemptResult attempt = reportNow(*activeClient, http, hostname, useTls);
                 result.beginFailed = attempt.beginFailed;
                 result.httpCode = attempt.httpCode;
                 // 每一跳结束都释放会话：实车证明复用旧 keep-alive 连接到
@@ -400,7 +407,7 @@ static void cloudReportTask(void* parameter)
                 // 会话的快速重试能返回 200。宁可让冷态门限控制新建节奏，
                 // 也不复用陈旧连接。
                 epochHealthy = false;
-                client.stop();
+                activeClient->stop();
             }
             // 栈/堆实测(v1.10.16 的诊断盲区):高水位只在本任务上下文读才有
             // 意义;结果仅以 POD 回传,主 loop 消费时才写日志(见 emitPendingReportLog)。

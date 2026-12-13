@@ -1,3 +1,11 @@
+## 2026-12-13 v1.10.46
+
+- fix(cloud): HTTP 中继与 HTTPS 直连分别使用 WiFiClient / WiFiClientSecure（Issue #274 / DonkeyDrift#734）
+  - v1.10.45 中继仍返回 -1：普通 HTTP 也错误复用了 WiFiClientSecure。改为基类指针按 URL 选择客户端——`http://` 使用 plainClient，HTTPS 才使用 secure client；POST 后统一 stop 释放。
+  - TLS 错误诊断仅在 HTTPS 路径启用；HTTP 中继不再承担 TLS 状态与内存语义。
+  - `BuildInfo.h`：版本升至 v1.10.46；新增 plainClient/activeClient 契约断言，全量测试与 boardB 编译验证。
+  - 实车验证：HTTP OTA 后 v1.10.46 正常运行，日志 `POST /report -> 200`、网页 ESP32 在线；Linux WebSocket 实测 rc_mode=0、rc_park=1，IMU 含真实非零数据。
+
 ## 2026-12-13 v1.10.45
 
 - fix(cloud): ESP32 改用 host_ip 局域网 HTTP 中继，规避 TLS/HTTP 内存峰值（Issue #274 / DonkeyDrift#734）

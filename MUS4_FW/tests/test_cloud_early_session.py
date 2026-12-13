@@ -142,8 +142,8 @@ def test_every_heartbeat_releases_tls_session_after_response():
     source = _source()
     worker = _function_block(source, "void cloudReportTask(")
     assert "epochHealthy = true;" not in worker
-    attempt = worker.index("reportNow(client, http, hostname)")
-    stop = worker.index("client.stop();", attempt)
+    attempt = worker.index("reportNow(*activeClient, http, hostname, useTls)")
+    stop = worker.index("activeClient->stop();", attempt)
     assert stop > attempt
     assert "epochHealthy = false;" in worker[attempt:stop]
 
@@ -159,8 +159,8 @@ def test_first_attempt_still_immediate_and_epoch_model_untouched():
     assert "WiFiClientSecure client;" in worker[:loop_start]
     assert "HTTPClient http;" in worker[:loop_start]
     assert "epochHealthy = true;" not in worker
-    assert "client.stop();" in worker
-    assert worker.index("client.stop();") > loop_start
+    assert "activeClient->stop();" in worker
+    assert worker.index("activeClient->stop();") > loop_start
 
 
 # --- 2. 门限收紧：峰值 + 地板双条件，拒绝实测失败形态 ---
@@ -215,7 +215,7 @@ def test_cold_rebuild_skip_is_zero_alloc_with_reason_split():
     worker = _function_block(source, "void cloudReportTask(")
 
     gate_call = worker.index("!epochHealthy && !reportHeapGateOk(")
-    attempt_call = worker.index("reportNow(client, http, hostname)")
+    attempt_call = worker.index("reportNow(*activeClient, http, hostname, useTls)")
     assert gate_call < attempt_call
     assert "result.skippedLowHeap = true;" in worker
     assert "result.skippedFrag = true;" in worker

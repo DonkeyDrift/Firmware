@@ -869,7 +869,7 @@ class ArduinoAutomation:
             self.logger.error(f"命令执行失败 (退出码 {e.returncode})")
             self.logger.error(f"错误输出:\n{e.stdout}")
             return False, e.stdout
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as e:
             process.kill()
             if spinner:
                 spinner.__exit__(type(e), e, None)

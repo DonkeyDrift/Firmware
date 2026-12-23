@@ -295,7 +295,9 @@ def test_firmware_version_is_current_and_changelog_is_ordered():
     build_info = BUILD_INFO.read_text(encoding="utf-8")
     changelog = CHANGELOG.read_text(encoding="utf-8")
 
-    assert '#define MUS4_FIRMWARE_VERSION "v1.10.30"' in build_info
+    assert '#define MUS4_FIRMWARE_VERSION "v1.10.46"' in build_info
+    assert "v1.10.46" in changelog
+    assert "v1.10.41" in changelog
     assert "v1.10.21" in changelog
     assert "v1.10.22" in changelog
     assert "v1.10.23" in changelog
@@ -626,22 +628,56 @@ def test_mode_command_channel_and_arbitration():
     assert "模式帧 (所有模式" in sketch
 
 
+def test_throttle_midpoint_commands_use_web_target():
+    """v1.10.36：中点/上下限快捷操作固定 target=web（Issue #254）。
+
+    #cmdTarget 默认是 serial；此前这些快捷操作把 SERVO_MID/MOTOR_MID/
+    THROTTLE_MIN/MAX 发到 Serial2，固件不处理，表现为“没反应”。
+    """
+    assets = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleAssets.h").read_text(encoding="utf-8")
+    assert "async function sendWebCmd(v){const r=await fetch('/api/cmd?target=web'" in assets
+    assert "await sendWebCmd('SERVO_MID '+sd)" in assets
+    assert "await sendWebCmd('MOTOR_MID '+ed)" in assets
+    assert "function setThrottleMin(v){sendWebCmd('THROTTLE_MIN '+v)}" in assets
+    assert "function setThrottleMax(v){sendWebCmd('THROTTLE_MAX '+v)}" in assets
+
+
+def test_throttle_slider_drag_not_overwritten_by_status():
+    """v1.10.35：油门上下限滑条拖动期间不被状态回写覆盖（Issue #254）。
+
+    旧实现 oninput 立即发命令且 updateState 每 200ms 把 tl/tu 写回滑块，
+    导致拖动回弹/改不了值。新实现 input 只预览，change（松手）才提交，
+    且拖动/焦点期间不回写滑块。
+    """
+    assets = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleAssets.h").read_text(encoding="utf-8")
+    assert 'oninput="rcThrottleRangeInput(\'min\',this)"' in assets
+    assert 'onchange="rcThrottleRangeCommit(\'min\',this)"' in assets
+    assert 'oninput="rcThrottleRangeInput(\'max\',this)"' in assets
+    assert 'onchange="rcThrottleRangeCommit(\'max\',this)"' in assets
+    assert "rcThrottleRangeLocked('min',tls)" in assets
+    assert "rcThrottleRangeLocked('max',tus)" in assets
+    assert "rcRangeEditing" in assets
+    assert 'oninput="setThrottleMin(this.value)"' not in assets
+    assert 'oninput="setThrottleMax(this.value)"' not in assets
+
+
 def test_host_ip_report_channel():
     """v1.7.39：Serial2 新增 HOSTIP|<ipv4> 上行帧，ESP32 存运行时状态并在
     /api/status 输出 host_ip/host_ip_age_s，Web Console Network 卡片新增 HOST 分页。"""
 
     sketch = MUS4_SKETCH.read_text(encoding="utf-8")
     server = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleServer.cpp").read_text(encoding="utf-8")
+    host_ip = (PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "HostIp.cpp").read_text(encoding="utf-8")
     assets = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleAssets.h").read_text(encoding="utf-8")
 
-    # 固件侧：HOSTIP| 帧处理 + IPv4 严格校验
+    # 固件侧：HOSTIP| 帧处理 + IPv4 严格校验（v1.10.42 起经 setHostReportedIp 统一入口）
     assert 'strncmp(line, "HOSTIP|", 7)' in sketch
     assert "isValidIpv4Text(line + 7)" in sketch
-    assert "hostReportedIpMs = millis();" in sketch
+    assert "setHostReportedIp(line + 7)" in sketch
 
     # 状态输出：host_ip / host_ip_age_s 字段与运行时存储
     # v1.10.17：hostReportedIp 改 char[20]，STATUS printf 直接作 %s 参数
-    assert 'char hostReportedIp[20] = "";' in server
+    assert 'char hostReportedIp[20] = "";' in host_ip
     assert "host_ip=%s host_ip_age_s=%lu" in server
     assert "hostReportedIp.c_str()" not in server
     assert "\n        hostReportedIp,\n" in server
@@ -655,6 +691,45 @@ def test_host_ip_report_channel():
     # v1.7.41：HOST 分页隐藏齿轮设置按钮（AP/STA 分页保留，HOST 页无网络设置）
     assert '<button id="networkGear" class="gear"' in assets
     assert "networkGear.style.display=selected==='host'?'none':''" in assets
+
+
+def test_wifi_hostip_report_endpoint():
+    """v1.10.32：新增 WiFi HOSTIP 上报接口（Issue #252）。
+
+    launcher 不接串口/USB 时，通过 HTTP POST /api/hostip?ip=<ipv4> 更新
+    hostReportedIp/hostReportedIpMs，/api/status 的 host_ip 与 Serial2
+    HOSTIP 共用；要求自定义请求头阻止浏览器跨站表单伪造。
+    """
+
+    server = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleServer.cpp").read_text(encoding="utf-8")
+
+    assert 'wifiWebServer.on("/api/hostip", HTTP_POST, handleWifiWebHostIpSet);' in server
+    assert "static void handleWifiWebHostIpSet()" in server
+    assert 'wifiWebServer.arg("key") != "donkey-hostip"' in server
+    assert "isValidHostIpv4Text(ip)" in server
+    assert "setHostReportedIp(ip.c_str());" in server
+    assert "hostReportedIpMs = millis();" in server
+    assert "ACK:HOSTIP_OK" in server
+    assert "NACK:INVALID_IP" in server
+    assert "NACK:FORBIDDEN" in server
+
+    # v1.10.42（Issue #270）：统一入口 + NVS 持久化——重启后恢复、
+    # 值未变不写 NVS，setupWebConsoleServer 启动时加载
+    assert "void setHostReportedIp(const char* ip)" in server
+    assert "static void loadHostReportedIpPreference()" in server
+    assert "static void saveHostReportedIpPreference(const String& ip)" in server
+    assert 'static const char HOSTIP_NVS_NS[] = "webui";' in server
+    assert 'static const char HOSTIP_NVS_KEY[] = "hostip";' in server
+    assert 'prefs.getString(HOSTIP_NVS_KEY, "")' in server
+    assert "prefs.putString(HOSTIP_NVS_KEY, ip);" in server
+    assert "loadHostReportedIpPreference();" in server
+    assert "const bool changed = (value != String(hostReportedIp));" in server
+    assert "if (changed)" in server
+
+    # 既有 Serial2 HOSTIP 通道保持
+    sketch = MUS4_SKETCH.read_text(encoding="utf-8")
+    assert 'strncmp(line, "HOSTIP|", 7)' in sketch
+    assert "isValidIpv4Text(line + 7)" in sketch
 
 
 def test_apply_wifi_sta_credentials_restores_ap_before_begin():
@@ -688,16 +763,34 @@ def test_web_console_serial_log_display_is_limited_to_20_lines():
     assert "#serialPanel .log{height:" not in source
 
 
+def test_web_console_buttons_use_compact_radius():
+    """v1.10.37：console 页按钮回到 v1.10.5 的 8px 方角（折叠头/操作按钮/终端标签），
+    Judge/Update 页维持原胶囊，避免误改。"""
+    assets = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleAssets.h").read_text(encoding="utf-8")
+    console = assets[assets.index("WIFI_WEB_CONSOLE_HTML"):assets.index("WIFI_WEB_JUDGE_HTML")]
+
+    assert "html:root h1{font-weight:700}html:root button{font-weight:600!important;border-radius:8px}" in console
+    assert "html:root button{font-weight:600!important;border-radius:9999px}" not in console
+    assert "html:root button{font-weight:600!important;border-radius:9999px}" in assets[assets.index("WIFI_WEB_JUDGE_HTML"):]
+
+
 def test_web_console_has_multi_source_log_selector_and_megabyte_buffers():
     source = firmware_source_text()
 
     assert 'id="cmdTarget"' in source
+    # v1.10.37：目标选择器文案改「终端」；自绘箭头让右侧留白与左侧内边距对称；焦点不再用蓝色描边
+    assert "I18N.zh['cmd.serial']='终端'" in source
+    assert "I18N.en['cmd.serial']='Terminal'" in source
+    assert "#cmdTarget{font-size:15px;border-radius:8px;border:1px solid var(--line3);background:var(--control);color:var(--controlInk);padding:8px 26px 8px 8px;flex:0 0 auto;" in source
+    assert "-webkit-appearance:none;appearance:none" in source
+    assert "background-position:right 8px center" in source
+    assert "#cmdTarget:focus,#cmdTarget:focus-visible{outline:none;border-color:var(--ink4)}" in source
     assert 'id="logSource"' not in source
     assert '<option value="web" data-i18n="cmd.web">Web</option>' in source
-    assert '<option value="serial" data-i18n="cmd.serial">Serial</option>' in source
+    assert '<option value="serial" data-i18n="cmd.serial">Terminal</option>' in source
     assert '<option value="serial1">Serial1</option>' not in source
     # Serial（上位机终端）排第一位，是默认目标
-    assert source.index('<option value="serial" data-i18n="cmd.serial">Serial</option>') < \
+    assert source.index('<option value="serial" data-i18n="cmd.serial">Terminal</option>') < \
         source.index('<option value="web" data-i18n="cmd.web">Web</option>')
     assert "const LOG_SOURCE_MAX_BYTES=1024*1024" in source
     assert "const LOG_DISPLAY_MAX_BYTES=16000" in source
@@ -806,9 +899,12 @@ def test_web_console_serial_option_is_host_terminal_with_persistent_default():
     assert "I18N.en['terminal.closeTab']" in source
     # 标签浅色皮肤（v1.7.87）：未选中白底深字、选中蓝字浅蓝底；终端画布保持深色
     # Apple UI 改造：基础规则改用 CSS 变量，浅色值收敛进 html[data-theme="light"] 变量块
-    assert '.termTab{flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;padding:2px 8px;height:22px;border:1px solid var(--termTabLine);border-radius:6px;background:var(--termTabBg);color:var(--inkT);' in source
+    # v1.10.37：标签随工具行拉伸，与左侧 select 等高
+    assert '.termTab{flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;padding:2px 8px;height:auto;min-height:22px;align-self:stretch;border:1px solid var(--termTabLine);border-radius:6px;background:var(--termTabBg);color:var(--inkT);' in source
     assert '.termTab.active{color:var(--tabActiveInk);border-color:var(--tabActiveInk);background:var(--tabActiveBg)}' in source
     assert '.termTabClose:hover{opacity:1;color:var(--bad2);background:var(--badSoft)}' in source
+    # v1.10.37：× 提到外层 44pt 命中区之上，点 × 不再被 .termTab 抢走
+    assert '.termTabClose{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;min-width:0;padding:0;border:none;background:transparent;font-family:inherit;border-radius:4px;font-size:13px;font-weight:700;line-height:1;color:inherit;opacity:.55;cursor:pointer;z-index:1}' in source
     assert '--termTabLine:rgba(0,0,0,.08);--termTabBg:#fff' in source
     assert '--tabActiveInk:#0066cc;--tabActiveBg:#fff' in source
     # 新开浏览器标签的旧逻辑已删除
@@ -828,7 +924,7 @@ def test_web_console_serial_option_is_host_terminal_with_persistent_default():
     assert 'function toggleTerminalFullscreen(){if(document.fullscreenElement===terminalWrap)document.exitFullscreen();else terminalWrap.requestFullscreen()}' in source
     assert "tf.innerHTML=document.fullscreenElement===terminalWrap?ICON_FULLSCREEN_EXIT:ICON_FULLSCREEN" in source
     # 标签条样式：横向滚动 + 选中态高亮
-    assert "#termTabs{display:none;align-items:center;gap:4px;overflow-x:auto" in source
+    assert "#termTabs{display:none;align-items:center;gap:4px;overflow-x:auto;flex:1 1 auto;min-width:0;scrollbar-width:none;align-self:stretch}" in source
     assert ".termTab.active{" in source
     # v1.7.93：标签条隐藏滚动条（溢出时行高与布局不变、窗口比例不被修改）；➕ 钉在行尾右端
     assert "scrollbar-width:none" in source
@@ -1109,12 +1205,10 @@ def test_firmware_config_centralizes_core_compile_time_defaults():
 
 
 def test_cloud_report_url_has_in_repo_default_not_only_gitignored_secret():
-    """「找小车」上报地址保留仓库内默认值；开关已停用（2026-11-30）。
+    """Find DKC 使用新的持久化 API；默认地址必须在仓库内并默认启用。
 
-    域名 find-dkc.pages.dev 的权威 DNS 已无记录，用户确认功能不要了；开关关闭后
-    CloudReporter.cpp 走 #else 空操作。保留库与默认地址 dormant，日后恢复服务
-    直接取消注释即可；v1.8.77 的教训（地址只放 gitignore 导致整块被编译掉）仍
-    要求默认地址在仓库内。
+    v1.8.77 的教训（地址只放 gitignore 导致整块被编译掉）仍要求默认地址
+    在仓库内，干净 worktree 编译出的 boardB 固件也必须具备上报能力。
     """
     config = (
         PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "FirmwareConfig.h"
@@ -1124,11 +1218,9 @@ def test_cloud_report_url_has_in_repo_default_not_only_gitignored_secret():
     ).read_text(encoding="utf-8")
     sketch = MUS4_SKETCH.read_text(encoding="utf-8")
 
-    # 开关已注释（dormant），不再发起 HTTPS 上报
-    assert re.search(r"^\s*//\s*#define ENABLE_CLOUD_REPORT", config, re.MULTILINE)
-    assert not re.search(r"^\s*#define ENABLE_CLOUD_REPORT", config, re.MULTILINE)
-    # 默认地址与库代码保留（日后恢复服务用）
-    assert '#define CLOUD_REPORT_URL_DEFAULT "https://find-dkc.pages.dev/report"' in config
+    assert re.search(r"^\s*#define ENABLE_CLOUD_REPORT", config, re.MULTILINE)
+    assert not re.search(r"^\s*//\s*#define ENABLE_CLOUD_REPORT", config, re.MULTILINE)
+    assert '#define CLOUD_REPORT_URL_DEFAULT "https://find-dkc-eok.pages.dev/report"' in config
     assert '#include "FirmwareConfig.h"' in reporter
     assert re.search(
         r"#ifndef\s+CLOUD_REPORT_URL\s*\n#define\s+CLOUD_REPORT_URL\s+CLOUD_REPORT_URL_DEFAULT",
@@ -1140,6 +1232,35 @@ def test_cloud_report_url_has_in_repo_default_not_only_gitignored_secret():
     # 上报节奏常量保留（dormant 代码，日后恢复用）
     assert "CLOUD_REPORT_INTERVAL_MS = 300000UL" in reporter
     assert "CLOUD_REPORT_RETRY_MS = 60000UL" in reporter
+
+
+def test_cloud_report_logs_tls_error_details():
+    reporter = (
+        PROJECT_ROOT / "libraries" / "mus4_cloud" / "src" / "CloudReporter.cpp"
+    ).read_text(encoding="utf-8")
+
+    assert "static_cast<WiFiClientSecure&>(client).lastError(" in reporter
+    assert "reportResultTlsErrorText" in reporter
+    assert "tls_error=%d %s" in reporter
+
+
+def test_cloud_report_prefers_host_ip_http_relay():
+    reporter = (
+        PROJECT_ROOT / "libraries" / "mus4_cloud" / "src" / "CloudReporter.cpp"
+    ).read_text(encoding="utf-8")
+    web_header = (
+        PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleServer.h"
+    ).read_text(encoding="utf-8")
+
+    assert (PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "HostIp.h").is_file()
+    assert '#include "HostIp.h"' in reporter
+    assert '#include "HostIp.h"' in web_header
+    assert 'String("http://") + hostReportedIp + ":8090/api/findcar/relay/report"' in reporter
+    assert "const String url = reportUrl();" in reporter
+    assert "http.begin(client, url)" in reporter
+    assert "WiFiClient plainClient;" in reporter
+    assert "WiFiClient* activeClient" in reporter
+    assert 'reportUrl().startsWith("http://")' in reporter
 
 
 def test_cloud_report_retry_policy_is_bounded_and_ip_change_cannot_spin():
@@ -2039,22 +2160,14 @@ def test_web_console_header_logo_left_of_title():
 def test_web_console_mobile_header_layout():
     """窄屏（手机/平板竖屏，max-width:820px）头部重排为固定 4 行：
     第 1 行 logo + 标题 + GitHub + 版本号（紧跟 GitHub 右侧，整体左排）；
-    第 2 行 打开 Donkey / 打开 DonkeyDrifter / 打开 Kimi Code Web / ZCode / 打开 DeepSeek Harness；
+    第 2 行 打开 Donkey / 打开 DonkeyDrifter；
     第 3 行 红绿蓝（最左）+ OTA + 静音 + DEV（margin-left:auto 贴合最右端）；
     第 4 行 主题切换（左）+ 语言切换（右）。
     实现方式：headerRow 保持 flex-wrap，DOM 中三个 .rowBreak 分隔 span 桌面
     display:none，窄屏下 display:block + flex-basis:100% 强制换行，各元素用
     order 重排。桌面布局规则不动，仅靠媒体查询覆盖。
-    v1.7.70 第 2 行新增"打开 Kimi Code Web"占位按钮，order 插入 8，后续顺移 +1。
-    v1.8.7 第 2 行再新增"打开 DeepSeek Harness"按钮，order 插入 9，后续顺移 +1。
-    v1.8.42 第 2 行再新增"ZCode"按钮（#openZCodeBtn，插在 Kimi Code Web 与
-    DeepSeek Harness 之间），order 插入 9，后续顺移 +1。
-    v1.8.67 第 2 行再新增"ZCode Remote"按钮（#openZCodeRemoteBtn，localStorage 远程控制
-    链接入口，排在 DeepSeek Harness 之后、GitHub 链接之前），order 追加 11，
-    .br2 换行分隔顺移 11→12。
-    v1.8.68 #openZCodeRemoteBtn 撤下——旧「ZCode」按钮（#openZCodeBtn）原地替换为
-    远程控制链接入口（有意行为变更，用户不要两个 ZCode 按钮并存），第 2 行恢复
-    5 个入口，order 复原（#openZCodeBtn 仍 9），.br2 回到 11。"""
+    v1.10.40 AI 工具入口（Kimi Code Web / ZCode / DeepSeek Harness）整体移除，
+    第 2 行只剩 Donkey / DonkeyDrifter 两个功能标签。"""
 
     source = firmware_source_text()
 
@@ -2076,27 +2189,29 @@ def test_web_console_mobile_header_layout():
     assert "#versionLabel{order:4}" in source
     assert "#versionLabel{order:4;margin-left:auto}" not in source
     assert ".br1{order:5}" in source
-    # 第 2 行：Donkey / DonkeyDrifter / Kimi Code Web / ZCode / DeepSeek Harness（包在 .navLinks 里整组换行、可横向滚动）
+    # 第 2 行：Donkey / DonkeyDrifter（包在 .navLinks 里整组换行、可横向滚动）；
+    # v1.10.40 AI 工具入口（Kimi Code Web / ZCode / DeepSeek Harness）整体移除
     assert '</h1><span class="navLinks"><a class="navTab" data-i18n="button.enterDonkey" id="enterDonkeyBtn"' in source
-    assert '<span data-i18n="button.openDsh">DeepSeek Harness</span></button></span><a class="ghLink"' in source
+    assert '>DonkeyDrifter</a></span><a class="ghLink"' in source
     assert ".navLinks{display:inline-flex;align-items:center;gap:12px}" in source
     assert ".navLinks{order:6;flex-basis:100%;overflow-x:auto;scrollbar-width:none}" in source
     assert ".navLinks::-webkit-scrollbar{display:none}" in source
     assert ".navLinks>*{flex:0 0 auto}" in source
     assert "#enterDonkeyBtn{order:6}" not in source
     assert "#enterDonkeyDrifterBtn{order:7}" not in source
-    assert "#openKimiCodeWebBtn{order:8}" not in source
-    assert "#openZCodeBtn{order:9}" not in source
-    assert "#openDshBtn{order:10}" not in source
+    assert "openKimiCodeWebBtn" not in source
+    assert "openZCodeBtn" not in source
+    assert "openDshBtn" not in source
     # v1.8.68：v1.8.67 的 #openZCodeRemoteBtn 撤下，.br2 复原回 11
     assert "#openZCodeRemoteBtn" not in source
     assert ".br2{order:11}" in source
     # 第 3 行：静音（桌面右推 margin-left:auto 复位）+ 主题 + 语言（右对齐）
     assert ".headerRow .otaLink{order:13}" in source
     assert "#muteToggle{order:14;margin-left:0}" in source
-    assert "#devModeToggle{order:15;margin-left:auto}" in source
-    assert "#themeToggle{order:17}" in source
-    assert "#langToggle{order:18;margin-left:auto}" in source
+    assert "#ledBlinkTabs{order:15}" in source
+    assert "#devModeToggle{order:16;margin-left:auto}" in source
+    assert "#themeToggle{order:18}" in source
+    assert "#langToggle{order:19;margin-left:auto}" in source
 
 
 def test_web_console_language_tabs_wired_to_set_language():
@@ -2573,7 +2688,7 @@ def test_web_console_header_ota_button_and_log_area_are_compact():
     # v1.8.21：OTA 按钮与 DEV 开关恢复至 DC 头部（PR #124 曾移至 DonkeyDrifter 顶栏，现加回）
     assert '<a href="/update" class="otaLink"' in source
     assert 'id="devModeToggle"' in source
-    assert '<select id="cmdTarget"><option value="serial" data-i18n="cmd.serial">Serial</option><option value="web" data-i18n="cmd.web">Web</option></select><div id="termTabs"></div><button class="iconButton" onclick="addTerminalTab()" id="newTermBtn" title="新建终端" data-i18n-title="terminal.new"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button><button class="iconButton" onclick="togglePause()" id="pauseBtn" title="暂停" data-i18n-title="button.pause"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg></button><button class="iconButton" onclick="sendCmd()" id="sendBtn" title="发送" data-i18n-title="button.send"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M2 21l21-9L2 3v7l15 2-15 2v7z"/></svg></button><input id="cmd">' in source
+    assert '<select id="cmdTarget"><option value="serial" data-i18n="cmd.serial">Terminal</option><option value="web" data-i18n="cmd.web">Web</option></select><div id="termTabs"></div><button class="iconButton" onclick="addTerminalTab()" id="newTermBtn" title="新建终端" data-i18n-title="terminal.new"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button><button class="iconButton" onclick="togglePause()" id="pauseBtn" title="暂停" data-i18n-title="button.pause"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg></button><button class="iconButton" onclick="sendCmd()" id="sendBtn" title="发送" data-i18n-title="button.send"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M2 21l21-9L2 3v7l15 2-15 2v7z"/></svg></button><input id="cmd">' in source
     assert 'placeholder="PING / STATUS / AUTH:mus4-debug / 0:0"' not in source
     assert "input{flex:0 1 180px;min-width:120px;max-width:220px}" in source
     assert "p.innerHTML=logPaused?ICON_PLAY:ICON_PAUSE" in source
@@ -3079,7 +3194,7 @@ def test_web_console_sta_settings_support_scan_and_password_visibility():
     source = firmware_source_text()
 
     assert 'id="staNotice"' in source
-    assert "注意只能连接2.4G WiFi" in source
+    assert "仅支持 2.4G WiFi" in source
     assert "Wi-Fi 列表" in source
     # v1.7.46：STA 结果提示走 i18n（t() 拼接）
     assert "staNotice.textContent=t('wifi.staConnected')+'\\n'+t('wifi.handoffLanIp')+j.sta_ip+'\\n'+t('wifi.handoffUrl')+'http://'+j.sta_ip+'/'" in source
@@ -3480,7 +3595,7 @@ def test_web_console_sta_setup_guides_wifi_list_and_drops_mdns_probe():
     ).group("body")
     # v1.7.46：引导文案走 i18n，Wi-Fi 列表/MUS4-<IP> 在字典值里
     assert "staNotice.textContent=t('wifi.staConnecting')" in save_body
-    assert "I18N.zh['wifi.staConnecting']='设备正在连接 Wi-Fi。连上后请在电脑/手机的 Wi-Fi 列表中查看名为 MUS4-<设备IP> 的网络（约 60 秒后该 AP 自动关闭）'" in source
+    assert "I18N.zh['wifi.staConnecting']='设备正在连接 Wi-Fi。连上后 Wi-Fi 列表会短暂出现 MUS4-<设备IP>（约 60 秒后 AP 关闭）'" in source
 
 
 def test_boot_button_long_press_clears_sta_and_restores_ap_without_restart():
@@ -3557,7 +3672,7 @@ def test_web_console_sta_failure_uses_page_modal_and_waits_for_result():
     ).group("body")
     # v1.7.46：引导文案走 i18n，Wi-Fi 列表/MUS4-<IP> 在字典值里
     assert "staNotice.textContent=t('wifi.staConnecting')" in save_prompt_body
-    assert "Wi-Fi 列表中查看名为 MUS4-" in source
+    assert "Wi-Fi 列表会短暂出现 MUS4-" in source
     assert wait_body.index("staNotice.textContent=t('wifi.staConnected')") < wait_body.index("await refreshStatus();cmd.value=''")
 
 
@@ -5213,6 +5328,115 @@ def test_web_console_mute_toggle_button_ui():
     assert "initLanguage();initMute();" in assets
 
 
+def test_web_console_led_blink_tabs_restored():
+    """Issue #256（v1.10.38）：恢复 DC 顶栏 LED 闪烁颜色 RGB 切换按钮（v1.8.11 曾按
+    Issue #107 删除）。静音键右、主题切换左恢复 #ledBlinkTabs 红/绿/蓝三选胶囊
+    （红 #ff453a、绿 #30d158、蓝 #0a84ff，走 iOS 主题变量 --bad/--ok/--accentFill），
+    三个选项可独立勾选；选择经 /api/led-blink 读写并 NVS 持久化（webui/ledblink，
+    UChar 0-7，缺省 7 三色全选），重启保持。"""
+    assets = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleAssets.h").read_text(encoding="utf-8")
+    server = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleServer.cpp").read_text(encoding="utf-8")
+    pref = (PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "LedBlinkPreference.cpp").read_text(encoding="utf-8")
+    pref_h = (PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "LedBlinkPreference.h").read_text(encoding="utf-8")
+    mixer = (PROJECT_ROOT / "libraries" / "mus4_control" / "src" / "ControlMixer.cpp").read_text(encoding="utf-8")
+    led = (PROJECT_ROOT / "libraries" / "mus4_ui" / "src" / "LedStatus.cpp").read_text(encoding="utf-8")
+    sketch = (PROJECT_ROOT / "MUS4_FW.ino").read_text(encoding="utf-8")
+
+    # 头部多选按钮：全页面仅一处，位于静音键右边、语言单按钮左边
+    assert assets.count('id="ledBlinkTabs"') == 1
+    assert assets.index('id="muteToggle"') < assets.index('id="ledBlinkTabs"')
+    assert assets.index('id="ledBlinkTabs"') < assets.index('data-i18n-aria="language.title"')
+
+    # 三个颜色选项：位掩码 data-color 1/2/4，点击取反勾选，文案走 i18n
+    assert 'data-color="1" onclick="toggleLedBlinkColor(1)" data-i18n="led.red"' in assets
+    assert 'data-color="2" onclick="toggleLedBlinkColor(2)" data-i18n="led.green"' in assets
+    assert 'data-color="4" onclick="toggleLedBlinkColor(4)" data-i18n="led.blue"' in assets
+    for text in ["'led.title':'闪烁颜色'", "'led.red':'红'", "'led.green':'绿'", "'led.blue':'蓝'",
+                 "'led.title':'Blink colors'", "'led.red':'Red'", "'led.green':'Green'", "'led.blue':'Blue'"]:
+        assert text in assets
+
+    # 前端逻辑：状态、渲染、初始化与切换（多选用异或取反位），走 /api/led-blink
+    assert "let uiLedBlinkMask=7;" in assets
+    assert "function renderLedBlinkTabs()" in assets
+    assert "async function initLedBlink()" in assets
+    assert "async function toggleLedBlinkColor(bit)" in assets
+    assert "uiLedBlinkMask^bit" in assets
+    assert "fetch('/api/led-blink'" in assets
+    assert "style.borderRadius" in assets
+    assert "style.boxShadow" in assets
+    # 容器总高与语言/主题切换键一致：box-sizing:border-box 固定 34px，内边距上下各 4px
+    # v1.10.39：分段填满外层胶囊——去掉 4px/2px 内边距与内嵌 hairline，overflow:hidden 让颜色顶到胶囊内沿
+    assert "#ledBlinkTabs{display:inline-flex;align-items:center;gap:2px;background:var(--card);border:1px solid var(--line2);border-radius:999px;padding:0;height:34px;box-sizing:border-box;overflow:hidden}" in assets
+    assert "cursor:pointer;position:relative;z-index:0}" in assets
+    # v1.10.38 修正：文字在按钮内垂直/水平居中；v1.10.39 按钮 height:100% 填满 34px 容器；点击/键盘聚焦不再出现蓝色 accent 方框
+    assert "display:inline-flex;align-items:center;justify-content:center;padding:0 10px;height:100%" in assets
+    assert "#ledBlinkTabs button:focus,#ledBlinkTabs button:focus-visible{outline:none}" in assets
+    # 三个选项选中框各着各色（iOS 主题变量红 --bad、绿 --ok、蓝 --accentFill），悬停提亮
+    assert '#ledBlinkTabs button[data-color="1"].active{background:var(--bad)}' in assets
+    assert '#ledBlinkTabs button[data-color="2"].active{background:var(--ok)}' in assets
+    assert '#ledBlinkTabs button[data-color="4"].active{background:var(--accentFill)}' in assets
+    assert '#ledBlinkTabs button[data-color="1"].active:hover{background:#ff7069}' in assets
+    assert '#ledBlinkTabs button[data-color="2"].active:hover{background:#5eea82}' in assets
+    assert '#ledBlinkTabs button[data-color="4"].active:hover{background:#409cff}' in assets
+    assert "const LED_BLINK_TAB_COLORS={1:'#ff453a',2:'#30d158',4:'#0a84ff'};" in assets
+    assert "const sh=[],c=LED_BLINK_TAB_COLORS[b.dataset.color]||'#0a84ff'" in assets
+    # 深浅主题适配：按钮选中色全部走 CSS 变量，不出现元素级浅色覆盖
+    assert 'html[data-theme="light"] #ledBlinkTabs' not in assets
+
+    # 启动链：initLanguage() 后接 initMute()、initLedBlink()、initTheme()
+    assert "initLanguage();initMute();initLedBlink();initTheme();" in assets
+
+    # 路由注册：GET 查询、POST 设置
+    assert 'wifiWebServer.on("/api/led-blink", HTTP_GET, handleWifiWebLedBlinkGet);' in server
+    assert 'wifiWebServer.on("/api/led-blink", HTTP_POST, handleWifiWebLedBlinkSet);' in server
+    assert '#include "LedBlinkPreference.h"' in server
+    assert "getLedBlinkMask()" in server
+    assert "saveLedBlinkPreference(" in server
+    assert "handleWifiWebLedBlinkGet" in server
+    assert "handleWifiWebLedBlinkSet" in server
+    # 失败/中止清理必须停止 OTA 故障灯效，避免停在最后一色（用户反馈红色常亮）
+    reset_fn = re.search(r"void resetOtaAfterFailedUpload\(\)\s*\{(?P<body>.*?)\n\}", server, re.DOTALL).group("body")
+    assert "stopLedOtaGlitch();" in reset_fn
+
+    # 固件启动链：include + setup() 加载
+    assert '#include "LedBlinkPreference.h"' in sketch
+    assert "loadLedBlinkPreference();" in sketch
+
+    # NVS 持久化：Preferences 命名空间 "webui"、键 "ledblink"（UChar 0-7），缺省 7 全选
+    assert "#include <Preferences.h>" in pref
+    assert 'prefs.begin("webui", true)' in pref
+    assert 'prefs.begin("webui", false)' in pref
+    assert 'prefs.getUChar("ledblink", 7)' in pref
+    assert "ledBlinkMask = mask;" in pref
+
+    # 头文件 API 与空闲闪烁消费方保持
+    assert "void loadLedBlinkPreference();" in pref_h
+    assert "bool saveLedBlinkPreference(uint8_t mask);" in pref_h
+    assert "uint8_t getLedBlinkMask();" in pref_h
+    assert '#include "LedBlinkPreference.h"' in mixer
+    assert "getLedBlinkMask()" in mixer
+    assert "applyLedBlinkMask(mask)" in mixer
+    assert "void applyLedBlinkMask(uint8_t mask)" in led
+
+
+def test_web_console_launcher_links_follow_host_ip():
+    """Issue #262：DC 顶栏 Donkey/DonkeyDrifter 入口默认 tony007.local；
+    /api/status 上报合法 host_ip 后同步改为 http://<host_ip>:8090/...，
+    避免手机 mDNS 解析失败时入口不可用。"""
+    assets = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleAssets.h").read_text(encoding="utf-8")
+
+    assert 'href="http://tony007.local:8090/"' in assets
+    assert 'href="http://tony007.local:8090/launch/drive"' in assets
+    assert "function _applyLauncherLinks(ip)" in assets
+    assert "_applyLauncherLinks(m[1])" in assets
+    assert "_applyLauncherStatus(t)" in assets
+    assert "ip==='0.0.0.0'" in assets
+    assert "getElementById('enterDonkeyBtn')" in assets
+    assert "getElementById('enterDonkeyDrifterBtn')" in assets
+    assert "d.href=base+'/'" in assets
+    assert "t.href=base+'/launch/drive'" in assets
+
+
 def test_web_console_mute_api_persists_nvs_preference():
     """v1.7.45：/api/mute GET/POST 端点读写静音状态，静音偏好经 Preferences
     持久化到 NVS 命名空间 "webui"、键 "muted"（UChar 0/1）。
@@ -5409,62 +5633,6 @@ def test_web_console_language_switch_rerenders_joystick_cal_status():
     assert "方向: -- / -- / -- | 油门: -- / -- / --" in assets
 
 
-def test_web_console_led_blink_color_selector():
-    """Issue #107：删除 LED 闪烁颜色 RGB 切换按键，固定为 RGB 全选（mask=7）且不可修改。
-    #ledBlinkTabs 控件、renderLedBlinkTabs/initLedBlink/toggleLedBlinkColor 逻辑、
-    /api/led-blink 接口与 NVS 持久化一并移除；ControlMixer 仍读取恒为 7 的
-    getLedBlinkMask() 驱动空闲（手动 + Park）三色交替闪烁。"""
-    assets = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleAssets.h").read_text(encoding="utf-8")
-    server = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleServer.cpp").read_text(encoding="utf-8")
-    pref = (PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "LedBlinkPreference.cpp").read_text(encoding="utf-8")
-    pref_h = (PROJECT_ROOT / "libraries" / "mus4_core" / "src" / "LedBlinkPreference.h").read_text(encoding="utf-8")
-    mixer = (PROJECT_ROOT / "libraries" / "mus4_control" / "src" / "ControlMixer.cpp").read_text(encoding="utf-8")
-    led = (PROJECT_ROOT / "libraries" / "mus4_ui" / "src" / "LedStatus.cpp").read_text(encoding="utf-8")
-    sketch = (PROJECT_ROOT / "MUS4_FW.ino").read_text(encoding="utf-8")
-
-    # 前端：RGB 切换控件与相关逻辑全部移除
-    assert 'id="ledBlinkTabs"' not in assets
-    assert "toggleLedBlinkColor" not in assets
-    assert "initLedBlink" not in assets
-    assert "renderLedBlinkTabs" not in assets
-    assert "uiLedBlinkMask" not in assets
-    assert "LED_BLINK_TAB_COLORS" not in assets
-    for text in ["'led.title'", "'led.red'", "'led.green'", "'led.blue'"]:
-        assert text not in assets
-
-    # 前端不再读写 /api/led-blink
-    assert "fetch('/api/led-blink'" not in assets
-
-    # 后端：路由与处理器移除
-    assert "/api/led-blink" not in server
-    assert "handleWifiWebLedBlinkGet" not in server
-    assert "handleWifiWebLedBlinkSet" not in server
-    assert "saveLedBlinkPreference" not in server
-    assert '#include "LedBlinkPreference.h"' not in server
-
-    # 持久化移除：LedBlinkPreference 不再读写 NVS，恒返回 7
-    assert "#include <Preferences.h>" not in pref
-    assert "saveLedBlinkPreference" not in pref
-    assert "loadLedBlinkPreference" not in pref
-    assert "prefs." not in pref
-    assert "return 7;" in pref
-    assert "loadLedBlinkPreference" not in pref_h
-    assert "saveLedBlinkPreference" not in pref_h
-    assert "getLedBlinkMask" in pref_h
-
-    # 固件启动不再加载偏好
-    assert "loadLedBlinkPreference();" not in sketch
-
-    # 空闲闪烁仍由固定掩码驱动：ControlMixer 读 getLedBlinkMask，LedStatus 应用掩码
-    assert '#include "LedBlinkPreference.h"' in mixer
-    assert "getLedBlinkMask()" in mixer
-    assert "applyLedBlinkMask(mask)" in mixer
-    assert "void applyLedBlinkMask(uint8_t mask)" in led
-    assert "setLEDToggle(colors[0], CRGB::Black)" in led
-    assert "setLEDToggle(colors[0], colors[1])" in led
-    assert "setLEDToggle(colors[0], colors[1], colors[2])" in led
-
-
 def test_web_console_theme_toggle():
     """Issue #93（v1.8.3）：DC 深浅切换改为静音式单图标按钮 #themeToggle
     （形态与位置参照静音按钮 #muteToggle）：单击在深色 ↔ 浅色间来回切换，
@@ -5631,46 +5799,47 @@ def test_web_console_header_entry_buttons():
     开关旁 "DEV ON/OFF" 文字删除，"DEV" 写到滑珠上。
     v1.8.24 OTA 改为 .otaLink 文字胶囊、DEV 改为 #devModeToggle 文字胶囊（DD 同款），
     滑珠 / .otaButton / devModeCheck 全部移除。
-    v1.7.90 三个入口按键显示文案去掉"打开 "/"Open "前缀（zh/en 同步），
+    v1.7.90 入口按键显示文案去掉"打开 "/"Open "前缀（zh/en 同步），
     按钮 id、href/onclick 跳转与其它词条均不变。
-    v1.8.7 Kimi Code Web 右侧新增"打开 DeepSeek Harness"按钮（#openDshBtn），
-    沿用 _launcherIp，POST :8090/api/launch/dsh，交互与 Kimi Code Web 按钮同款。
-    v1.8.7 Kimi Code Web 右侧新增"打开 DeepSeek Harness"按钮（#openDshBtn），
-    沿用 _launcherIp，POST :8090/api/launch/dsh，交互与 Kimi Code Web 按钮同款。
-    v1.8.42 Kimi Code Web 与 DeepSeek Harness 之间新增"ZCode"按钮（#openZCodeBtn），
-    沿用 _launcherIp，POST :8090/api/launch/zcode，返回 launcher 网页终端 URL
-    并在新标签页打开（终端内运行 ZCode TUI agent），交互与 DeepSeek Harness 按钮同款、超时 15s。
-    v1.8.67 DeepSeek Harness 与 GitHub 链接之间再新增"ZCode Remote"按钮（#openZCodeRemoteBtn）：
-    本地书签型入口，单击读 localStorage（键 zcodeRemoteUrl）直接 window.open 新标签打开
-    （noopener），无值时 prompt 录入；双击重新 prompt 更新；链接须以 https:// 开头，
-    否则 alert 且不保存。真实远程链接是凭证，仅存浏览器 localStorage，代码内仅保留
-    占位示例 https://zcode.z.ai/remote/v4；单击经 260ms 定时器延迟以区分双击。
-    v1.8.68 #openZCodeRemoteBtn 撤下、远程链接行为原地并入旧「ZCode」按钮
-    （#openZCodeBtn，id/标签不变，原 launcher 行为——POST :8090/api/launch/zcode
-    拉起 TUI 网页终端——整体下线；有意行为变更，用户不要两个 ZCode 按钮并存）。
-    v1.8.69 ZCode 按钮点击即新鲜（fresh-t 现拼链接 + 复制剪贴板 + 唤醒桌面端），
-    正常点击零弹框，解决旧链接打开显示"手机连接已失效"。"""
+    v1.10.40 AI 工具入口（Kimi Code Web / ZCode / DeepSeek Harness）整体移除——
+    headerRow 不再有 #openKimiCodeWebBtn / #openZCodeBtn / #openDshBtn 三个
+    .navTabWeak 按钮，对应 JS（openKimiCodeWeb / openDsh / openZCode 与 zcode
+    远控链接函数）与 zh/en i18n 词条一并删除；仅保留 Donkey / DonkeyDrifter
+    两个 .navTab 入口与 _launcherIp 主机发现逻辑。"""
     assets = (PROJECT_ROOT / "libraries" / "mus4_web" / "src" / "WebConsoleAssets.h").read_text(
         encoding="utf-8"
     )
 
-    # 位置：主标题 <h1> 之后、GitHub 链接之前，Donkey 在左、DonkeyDrifter 居中、
-    # Kimi Code Web 在右、ZCode 紧随其后、DeepSeek Harness 在最右
+    # 位置：主标题 <h1> 之后、GitHub 链接之前，Donkey 在左、DonkeyDrifter 紧随其后；
+    # v1.10.40 AI 工具入口已移除，中间不再有 Kimi Code Web / ZCode / DeepSeek Harness
     h1_pos = assets.index('<h1><a class="titleLink" href="https://www.donkeydrift.com" target="_blank" rel="noopener" data-i18n="app.title">Drifter Console</a></h1>')
     donkey_pos = assets.index('data-i18n="button.enterDonkey"')
     drifter_pos = assets.index('data-i18n="button.enterDonkeyDrifter"')
-    kimi_pos = assets.index('data-i18n="button.openKimiCodeWeb"')
-    zcode_pos = assets.index('data-i18n="button.openZCode"')
-    dsh_pos = assets.index('data-i18n="button.openDsh"')
     gh_pos = assets.index('<a class="ghLink"')
-    assert h1_pos < donkey_pos < drifter_pos < kimi_pos < zcode_pos < dsh_pos < gh_pos
+    assert h1_pos < donkey_pos < drifter_pos < gh_pos
+    assert '>DonkeyDrifter</a></span><a class="ghLink"' in assets
 
     # v1.7.61：改用 <a target="_blank"> 原生链接，不再使用 onclick + window.open
     assert 'id="enterDonkeyBtn"' in assets
     assert 'id="enterDonkeyDrifterBtn"' in assets
-    assert 'id="openKimiCodeWebBtn"' in assets
-    assert 'id="openZCodeBtn"' in assets
-    assert 'id="openDshBtn"' in assets
+    # v1.10.40：AI 工具入口按钮、JS 与 i18n 词条整体移除
+    assert 'id="openKimiCodeWebBtn"' not in assets
+    assert 'id="openZCodeBtn"' not in assets
+    assert 'id="openDshBtn"' not in assets
+    assert 'openKimiCodeWeb' not in assets
+    assert 'openDsh' not in assets
+    assert 'openZCode' not in assets
+    assert 'zcodeRemote' not in assets
+    assert 'zcodeRemoteUrl' not in assets
+    assert "'button.openKimiCodeWeb'" not in assets
+    assert "'button.openDsh'" not in assets
+    assert "'button.openZCode'" not in assets
+    assert "'zcode.remoteHint'" not in assets
+    assert "'zcode.remotePrompt'" not in assets
+    assert "'zcode.remoteInvalid'" not in assets
+    assert "'toast.kimiCodeWebFailed'" not in assets
+    assert "'toast.dshFailed'" not in assets
+    assert 'navTabWeak' not in assets
     assert 'target="_blank"' in assets
     assert 'rel="noopener"' in assets
 
@@ -5680,163 +5849,48 @@ def test_web_console_header_entry_buttons():
     assert '/api/status' in assets
     assert 'host_ip=' in assets
     assert '192.168.3.41' in assets  # fallback IP
+    assert 'http://tony007.local:8090/launch/drive' in assets
+    assert 'rel="noopener noreferrer"' in assets
+    assert "enterDonkeyDrifterBtn').href='http://'+_launcherIp" not in assets
     assert ':8090/' in assets  # launcher port
 
     # i18n 中英词条齐全（v1.7.70 "进入"→"打开" / Enter→Open）
     # v1.7.90：入口按键文案去掉"打开 "/"Open "前缀，zh/en 词条值相同，各出现 2 次
     assert assets.count("'button.enterDonkey':'Donkey'") == 2
     assert assets.count("'button.enterDonkeyDrifter':'DonkeyDrifter'") == 2
-    assert assets.count("'button.openKimiCodeWeb':'Kimi Code Web'") == 2
-
-    # v1.7.74："打开 Kimi Code Web"接功能：沿用 _launcherIp（/api/status 的 host_ip），
-    # 点击 POST http://<host>:8090/api/launch/kimi-code-web（空体 POST，免 CORS 预检），
-    # AbortController 120s 超时；点击同步上下文先开 about:blank 句柄，成功后导航、失败关闭；
-    # 等待态禁用按钮并切换启动中文案，失败/超时走 toast 提示
-    assert 'onclick="openKimiCodeWeb()"' in assets
-    assert 'async function openKimiCodeWeb()' in assets
-    assert "window.open('about:blank','_blank')" in assets
-    assert ':8090/api/launch/kimi-code-web' in assets
-    assert 'AbortController' in assets
-    assert '120000' in assets
-    assert "'button.openKimiCodeWebLaunching':'正在启动 Kimi Code Web...'" in assets
-    assert "'button.openKimiCodeWebLaunching':'Launching Kimi Code Web...'" in assets
-    assert "'toast.kimiCodeWebFailed':'Kimi Code Web 启动失败'" in assets
-    assert "'toast.kimiCodeWebFailed':'Failed to launch Kimi Code Web'" in assets
-    assert "'toast.kimiCodeWebTimeout':'Kimi Code Web 启动超时'" in assets
-    assert "'toast.kimiCodeWebTimeout':'Kimi Code Web launch timed out'" in assets
-
-    # v1.8.7："打开 DeepSeek Harness"按钮：交互与 Kimi Code Web 按钮同款，
-    # POST http://<host>:8090/api/launch/dsh，about:blank 句柄 + 120s 超时，
-    # 等待态禁用并切启动中文案，失败/超时走 toast；i18n 中英词条各出现 2 次
-    assert 'onclick="openDsh()"' in assets
-    assert 'async function openDsh()' in assets
-    assert ':8090/api/launch/dsh' in assets
-    assert "let dshLaunching=false" in assets
-    assert assets.count("'button.openDsh':'DeepSeek Harness'") == 2
-    assert "'button.openDshLaunching':'正在启动 DeepSeek Harness...'" in assets
-    assert "'button.openDshLaunching':'Launching DeepSeek Harness...'" in assets
-    assert "'toast.dshFailed':'DeepSeek Harness 启动失败'" in assets
-    assert "'toast.dshFailed':'Failed to launch DeepSeek Harness'" in assets
-    assert "'toast.dshTimeout':'DeepSeek Harness 启动超时'" in assets
-    assert "'toast.dshTimeout':'DeepSeek Harness launch timed out'" in assets
-
-    # v1.8.42 引入"ZCode"按钮（原 launcher 行为：POST :8090/api/launch/zcode 拉起 TUI 终端）；
-    # v1.8.68 起原地替换为远程控制链接入口（有意行为变更）：单击读 localStorage
-    # zcodeRemoteUrl 直接打开，无值 prompt 录入；双击重新录入。
-    # v1.8.69 点击即新鲜、不再失效（用户反馈存好的旧链接打开显示"手机连接已失效"——
-    # 远控链接带 t 生成时间戳，旧 t 会被 z.ai 拒收）：单击用已存链接里的持久化
-    # sid/hash 现拼带全新 t 的 URL（zcodeRemoteFreshUrl）后 window.open 直接
-    # 跳转、零弹框，并 best-effort POST :8090/api/launch/zcode-remote 唤醒桌面端
-    # （zcodeRemoteWake，失败静默不阻塞）；无存档或存档缺 sid/hash（早期裸链接）时才
-    # prompt 录入，校验升级为必须含 sid 与 hash 参数；双击 ondblclick 重新 prompt 更新；
-    # 单击经 260ms 定时器延迟以区分双击；title 提示走 data-i18n-title
-    # v1.8.70 宽容解析（用户反馈粘贴桌面端复制的链接被误判"链接无效"——桌面端链接
-    # 的参数可能在 # fragment 后，v1.8.69 校验只认 query；另一诱因是 prompt 预填了
-    # 早期存的无效裸链接诱导直接回车）：zcodeRemoteNormalize 统一归一化——trim+去
-    # 首尾引号（含「」“”‘’）→ new URL → 必须 https: → fragment 里有 = 就把参数
-    # 归并进 query（query 已有同名参数不覆盖）并清空 hash → 有 remoteControlToken
-    # 参数原样返回 → 否则必须含 sid+hash 且把 t 刷成 Date.now()；prompt 预填改为
-    # 存档归一化有效才预填（无效存档预填空串），保存归一化后的值
-    # v1.8.71 点击实时取活链（用户场景：Mac 浏览器点 DC 的 ZCode，要直接打开
-    # 远控 Linux 主机的页面、零弹框零粘贴）：单击先同步开 about:blank 占位标签
-    # （防异步 window.open 被拦截），再 POST :8000/api/zcode-remote/link 向 DD
-    # 后端实时取链（zcodeRemoteFetchLive，30s 超时——桌面端未开启会代开启、
-    # 不在线会拉起）；取到活链即存 localStorage 兜底并导航；取不到才回落
-    # localStorage 存档现拼/prompt 录入的旧流程，都无有效链接时关闭占位标签
-    assert 'onclick="openZCode()"' in assets
-    assert 'ondblclick="editZCodeUrl()"' in assets
-    assert 'data-i18n-title="zcode.remoteHint"' in assets
-    assert 'function openZCode(){if(zcodeClickTimer)return' in assets
-    assert "localStorage.getItem('zcodeRemoteUrl')" in assets
-    assert "localStorage.setItem('zcodeRemoteUrl',url)" in assets
-    # v1.8.71 实时取活链：占位标签（about:blank，opener 置空）+ DD 后端端点 +
-    # 占位导航/被拦兜底直开；活链落 localStorage 兜底
-    assert 'function zcodeRemoteFetchLive(' in assets
-    assert ":8000/api/zcode-remote/link" in assets
-    assert "window.open('about:blank','_blank')" in assets
-    assert 'win.opener=null' in assets
-    assert 'win.location.href=u' in assets
-    assert "window.open(u,'_blank','noopener')" in assets
-    assert "localStorage.setItem('zcodeRemoteUrl',live)" in assets
-    assert 'win.close()' in assets
-    # v1.8.70 宽容解析：query/fragment 两种参数形式都接受，remoteControlToken 链接原样通过
-    assert 'function zcodeRemoteNormalize(' in assets
-    assert "u.protocol!=='https:'" in assets
-    assert 'u.hash.slice(1)' in assets
-    assert 'remoteControlToken' in assets
-    # prompt 预填归一化后的有效存档（无效存档预填空串，不再诱导回车）
-    assert "window.prompt(t('zcode.remotePrompt'),cur)" in assets
-    assert 'https://zcode.z.ai/remote/v4?sid=…&hash=…' in assets  # 占位示例，非真实凭证
-    assert assets.count("'button.openZCode':'ZCode'") == 2
-    # fresh-t 重建：sid/hash 缺一视为无存档；每次点击 set('t',Date.now()) 现拼新链接
-    assert 'function zcodeRemoteFreshUrl()' in assets
-    assert "u.searchParams.get('sid')" in assets
-    assert "u.searchParams.get('hash')" in assets
-    assert "u.searchParams.set('t',String(Date.now()))" in assets
-    # v1.8.77 不再自动复制到剪贴板（用户反馈覆盖剪贴板内容）：打开 ZCode 时
-    # 绝不写剪贴板，zcodeRemoteCopy 与 zcode.remoteCopied 一并移除
-    assert 'zcodeRemoteCopy' not in assets
-    assert 'zcode.remoteCopied' not in assets
-    # 点击时唤醒桌面端（best-effort，_launcherIp 为空跳过，失败静默）
-    assert 'function zcodeRemoteWake()' in assets
-    assert ':8090/api/launch/zcode-remote' in assets
-    assert "'zcode.remoteHint':'单击打开 ZCode 远程控制，双击更新链接'" in assets
-    assert "'zcode.remoteHint':'Click to open ZCode Remote Control, double-click to update the link'" in assets
-    assert "'zcode.remotePrompt':'请粘贴 ZCode 桌面端「复制链接」给出的完整远控链接（形如 https://zcode.z.ai/remote/v4?sid=…&hash=…）'" in assets
-    assert "'zcode.remotePrompt':'Paste the full Remote Control link from the ZCode desktop \"Copy link\" button (e.g. https://zcode.z.ai/remote/v4?sid=…&hash=…)'" in assets
-    assert "'zcode.remoteInvalid':'链接无效：必须是桌面端复制的完整链接（含 sid 与 hash 参数），未保存'" in assets
-    assert "'zcode.remoteInvalid':'Invalid link: must be the full link copied from the desktop app (with sid and hash params), not saved'" in assets
-    # launcher 旧行为与 v1.8.67 并列按钮的残留一律不存在
-    # （旧 TUI 端点调用以收尾引号区分于新 /api/launch/zcode-remote 唤醒端点）
-    assert ":8090/api/launch/zcode'" not in assets
-    assert 'zCodeLaunching' not in assets
-    assert 'openZCodeLaunching' not in assets
-    assert 'toast.zCodeFailed' not in assets
-    assert 'toast.zCodeTimeout' not in assets
-    assert 'openZCodeRemote' not in assets
-    assert 'button.openZCodeRemote' not in assets
-
-    # v1.8.68：#openZCodeRemoteBtn 撤下（v1.8.67 并列新增一版后即按用户要求改为原地替换），
-    # 远程链接行为并入 #openZCodeBtn；此处保留"不存在"断言防回潮
-    assert 'id="openZCodeRemoteBtn"' not in assets
-    assert '<span data-i18n="button.openZCodeRemote">ZCode Remote</span>' not in assets
 
     # v1.7.59：enterDonkeyDrifter 指向 /launch/drive
     # v1.7.61：入口按钮改用 <a target="_blank">，不再使用 onclick + window.open
     # v1.7.62：enterDonkeyDrifter 改用 #drive hash（与"打开 Donkey"同路径，避免 Safari 问题）
     # v1.8.8：改回 /launch/drive 直达启动中转页，不再渲染 Donkey 菜单页（Issue #103）；
     # Safari 历史问题经 LAUNCH_DRIVE_HTML 轮询重定向后已消除
-    assert assets.count(':8090/launch/drive') == 2  # 静态初值 + _applyLauncherStatus 动态改写
+    assert assets.count(':8090/launch/drive') == 1  # 静态 mDNS 初值；不再按 host_ip 动态改写
     assert ':8090/#drive' not in assets
     assert 'enterDonkeyLauncher' not in assets
     assert 'enterDonkeyDrifter()' not in assets
 
-    # v1.7.76：三个入口按键 34px 高（对齐 DD 侧"打开"按键），专属规则覆盖；
-    # v1.8.7 规则再追加 #openDshBtn；v1.8.24 OTA 改为 .otaLink 文字胶囊（不再有 .otaButton）
+    # v1.7.76：入口按键 34px 高（对齐 DD 侧"打开"按键），专属规则覆盖；
+    # v1.8.24 OTA 改为 .otaLink 文字胶囊（不再有 .otaButton）
     assert '.otaLink{display:inline-flex;align-items:center;justify-content:center;height:32px' in assets
     assert '.otaButton{' not in assets
-    # v1.8.16：DC 顶栏标签复刻 DD 两类标签结构——D/DD 为 14px 功能标签(.navTab)，
-    # KCW/ZCode/DSH 为 12px 弱化标签(.navTabWeak)并带 lucide 图标；仅 2 个 .navTab
+    # v1.8.16：DC 顶栏标签复刻 DD 两类标签结构——D/DD 为 14px 功能标签(.navTab)；
+    # v1.10.40 AI 工具入口移除后 .navTabWeak 弱化标签与三个按钮一并删除，
+    # 顶栏只剩 2 个 .navTab（Donkey / DonkeyDrifter）
     assert '.navTab{font-family:inherit;color:var(--ink3);font-size:0.875rem;font-weight:500;text-decoration:none;background:transparent;border:none;padding:0;line-height:1.25rem;white-space:nowrap;display:inline-flex;align-items:center;cursor:pointer;margin-right:12px}' in assets
     assert '.navTab:hover{color:var(--navHover);background:transparent}' in assets
-    assert '.navTabWeak{font-family:inherit;color:var(--ink4);font-size:0.75rem;font-weight:500;text-decoration:none;background:transparent;border:none;padding:0;line-height:1rem;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;cursor:pointer;margin-right:12px}' in assets
-    assert '.navTabWeak:hover{color:var(--inkPill);background:transparent}' in assets
+    assert 'navTabWeak' not in assets
     assert assets.count('class="navTab"') == 2
-    assert assets.count('class="navTabWeak"') == 3
     assert '<a class="navTab" data-i18n="button.enterDonkey"' in assets
     assert '<a class="navTab" data-i18n="button.enterDonkeyDrifter"' in assets
-    assert '<button type="button" class="navTabWeak" id="openKimiCodeWebBtn"' in assets
-    assert '<button type="button" class="navTabWeak" id="openZCodeBtn"' in assets
-    assert '<button type="button" class="navTabWeak" id="openDshBtn"' in assets
-    assert '<span data-i18n="button.openKimiCodeWeb">Kimi Code Web</span>' in assets
-    assert '<span data-i18n="button.openZCode">ZCode</span>' in assets
-    assert '<span data-i18n="button.openDsh">DeepSeek Harness</span>' in assets
-    # KCW/ZCode/DSH 带 lucide 图标（Sparkles / Code2(code-xml) / FlaskConical，14px，stroke=currentColor）
-    assert 'M9.937 15.5A2 2 0 0 0 8.5 14.063' in assets
-    assert '<path d="m18 16 4-4-4-4"></path>' in assets
-    assert '<path d="m6 8-4 4 4 4"></path>' in assets
-    assert '<path d="m14.5 4-5 16"></path>' in assets
-    assert 'M14 2v6a2 2 0 0 0 .245.96' in assets
+    # v1.10.40：AI 工具按钮与 lucide 图标整体移除，不再存在
+    assert '<span data-i18n="button.openKimiCodeWeb">Kimi Code Web</span>' not in assets
+    assert '<span data-i18n="button.openZCode">ZCode</span>' not in assets
+    assert '<span data-i18n="button.openDsh">DeepSeek Harness</span>' not in assets
+    assert 'M9.937 15.5A2 2 0 0 0 8.5 14.063' not in assets
+    assert '<path d="m18 16 4-4-4-4"></path>' not in assets
+    assert '<path d="m6 8-4 4 4 4"></path>' not in assets
+    assert '<path d="m14.5 4-5 16"></path>' not in assets
+    assert 'M14 2v6a2 2 0 0 0 .245.96' not in assets
     # v1.8.16 追加：顶栏字体渲染对齐 DD 导航——font-synthesis:none 阻止 500 字重被合成加粗，
     # text-rendering + font-smoothing 让字形更细更清晰（否则 Donkey/DonkeyDrifter 显得更粗更大）
     # v1.8.20：主 DC 页标题行默认显示，仅在 DD 嵌入（?embedded=1）时经 body.embedded 隐藏（Issue #234）

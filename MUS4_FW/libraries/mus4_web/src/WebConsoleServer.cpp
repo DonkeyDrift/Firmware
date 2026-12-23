@@ -1,4 +1,5 @@
 #include "WebConsoleServer.h"
+#include "HostIp.h"
 
 #ifdef ENABLE_WIFI_CONSOLE
 
@@ -7,6 +8,7 @@
 #include "BuildInfo.h"
 #include "LoopDiagnostics.h"
 #include "MutePreference.h"
+#include "LedBlinkPreference.h"
 #include "LedStatus.h"
 #include "SharedTypes.h"
 #include "StringPrint.h"
@@ -143,10 +145,6 @@ char hostWifiStatus[32] = "IDLE";
 char hostWifiSsid[40] = "";
 char hostWifiIp[20] = "";
 char hostWifiError[80] = "";
-
-// 上位机周期上报的自身局域网 IP（Serial2 HOSTIP|<ipv4> 帧，仅运行时保存）
-char hostReportedIp[20] = "";
-unsigned long hostReportedIpMs = 0;
 
 // OTA 槽位身份缓存助手，定义在本文件 OTA 段（见「OTA 双启动槽位」注释块）
 static const char* otherSlotKind();
@@ -953,6 +951,55 @@ static void handleWifiWebLanguageSet()
     wifiWebSendGuardedString(200, "application/json", response);
 }
 
+// ---------------------------------------------------------------------------
+// Web UI idle LED blink color selection
+//
+// State and NVS persistence (namespace "webui", key "ledblink" UChar 0-7,
+// default 7 = red+green+blue) live in mus4_core's LedBlinkPreference, shared
+// with the ControlMixer idle (MANUAL + Park locked) blink logic; the mixer
+// polls getLedBlinkMask() every loop so a POST here takes effect immediately.
+// Open endpoints like mute/judge-config: the wireless command permission
+// layering only applies to console commands.
+
+static void handleWifiWebLedBlinkGet()
+{
+    String response;
+    response.reserve(18);
+    response += "{\"colors\":";
+    response += getLedBlinkMask();
+    response += "}";
+    sendWifiWebApiHeaders();
+    wifiWebSendGuardedString(200, "application/json", response);
+}
+
+static void handleWifiWebLedBlinkSet()
+{
+    if (!wifiWebServer.hasArg("colors")) {
+        sendWifiWebApiHeaders();
+        wifiWebServer.send(400, "application/json", "{\"error\":\"invalid_value\"}");
+        return;
+    }
+    String colorsArg = wifiWebServer.arg("colors");
+    if (colorsArg.length() != 1 || colorsArg[0] < '0' || colorsArg[0] > '7') {
+        sendWifiWebApiHeaders();
+        wifiWebServer.send(400, "application/json", "{\"error\":\"invalid_value\"}");
+        return;
+    }
+    if (!saveLedBlinkPreference(colorsArg[0] - '0')) {
+        sendWifiWebApiHeaders();
+        wifiWebServer.send(500, "application/json", "{\"saved\":false}");
+        return;
+    }
+
+    String response;
+    response.reserve(30);
+    response += "{\"saved\":true,\"colors\":";
+    response += getLedBlinkMask();
+    response += "}";
+    sendWifiWebApiHeaders();
+    wifiWebSendGuardedString(200, "application/json", response);
+}
+
 static void appendDriftConfigJson(String& response, const DriftConfig& config)
 {
     response += "{\"steeringGyroSign\":";
@@ -1420,6 +1467,129 @@ static void handleWifiWebHostWifiStatus()
     wifiWebSendGuardedString(200, "application/json", json);
 }
 
+// 上位机通过 WiFi 上报自身当前局域网 IP（launcher HOSTIP over WiFi）。
+// 与 Serial2 的 HOSTIP|<ipv4> 帧共用 hostReportedIp/hostReportedIpMs，
+// 让 /api/status 的 host_ip 在主机的 DHCP 地址变化时自动跟随。
+// 安全：要求固定 query key（轻量门禁，避免误触发）；该接口只影响展示用 IP。
+static bool isValidHostIpv4Text(const String& value)
+{
+    if (value.length() == 0 || value.length() > 15) return false;
+    int octets = 0;
+    int digits = 0;
+    int number = 0;
+    for (size_t i = 0; i < value.length(); i++)
+    {
+        char c = value[i];
+        if (c >= '0' && c <= '9')
+        {
+            number = number * 10 + (c - '0');
+            if (number > 255) return false;
+            digits++;
+        }
+        else if (c == '.')
+        {
+            if (digits == 0) return false;
+            octets++;
+            if (octets >= 4) return false;
+            number = 0;
+            digits = 0;
+        }
+        else
+        {
+            return false;
+        }
+    }
+    return octets == 3 && digits > 0;
+}
+
+// ── 上位机 IP 持久化（Issue #270） ─────────────────────────────────
+// DC 顶栏 Donkey/DonkeyDrifter 入口在拿到合法 host_ip 前默认 mDNS 主机名
+// （tony007.local），不支持 mDNS 的客户端会打不开（This site can't be
+// reached）；上位机 HOSTIP 上报周期 30s，ESP32 重启后有失效窗口期。
+// 持久化 NVS 后重启即可恢复，首屏 /api/status 立即带 host_ip，页面
+// 加载即把链接改写为 IP。值未变化不写 NVS——30s 周期上报不得磨损 NVS。
+
+static const char HOSTIP_NVS_NS[] = "webui";
+static const char HOSTIP_NVS_KEY[] = "hostip";
+
+static void loadHostReportedIpPreference()
+{
+    Preferences prefs;
+    if (!prefs.begin(HOSTIP_NVS_NS, true))
+    {
+        return;
+    }
+    String ip = prefs.getString(HOSTIP_NVS_KEY, "");
+    prefs.end();
+    ip.trim();
+    if (isValidHostIpv4Text(ip))
+    {
+        strlcpy(hostReportedIp, ip.c_str(), sizeof(hostReportedIp));
+        // age 从本次启动起算：首屏即“新鲜”，无需等待下一次上报
+        hostReportedIpMs = millis();
+    }
+}
+
+static void saveHostReportedIpPreference(const String& ip)
+{
+    Preferences prefs;
+    if (!prefs.begin(HOSTIP_NVS_NS, false))
+    {
+        return;
+    }
+    prefs.putString(HOSTIP_NVS_KEY, ip);
+    prefs.end();
+}
+
+// 统一入口：Serial2 HOSTIP|<ipv4> 帧与 WiFi /api/hostip 共用。
+// 校验通过才更新；值变化才写 NVS（防 30s 周期上报磨损）。
+void setHostReportedIp(const char* ip)
+{
+    if (!ip || !*ip)
+    {
+        return;
+    }
+    String value(ip);
+    value.trim();
+    if (!isValidHostIpv4Text(value))
+    {
+        return;
+    }
+    const bool changed = (value != String(hostReportedIp));
+    strlcpy(hostReportedIp, value.c_str(), sizeof(hostReportedIp));
+    hostReportedIpMs = millis();
+    if (changed)
+    {
+        saveHostReportedIpPreference(value);
+    }
+}
+
+static void handleWifiWebHostIpSet()
+{
+    unsigned long startedMs = millis();
+    if (wifiWebServer.arg("key") != "donkey-hostip")
+    {
+        sendWifiWebApiHeaders();
+        wifiWebServer.send(403, "text/plain", "NACK:FORBIDDEN\n");
+        recordWifiWebHandlerDt(startedMs, wifiWebCommandMaxDtMs);
+        return;
+    }
+    String ip = wifiWebServer.arg("ip");
+    ip.trim();
+    if (!isValidHostIpv4Text(ip))
+    {
+        sendWifiWebApiHeaders();
+        wifiWebServer.send(400, "text/plain", "NACK:INVALID_IP\n");
+        recordWifiWebHandlerDt(startedMs, wifiWebCommandMaxDtMs);
+        return;
+    }
+    setHostReportedIp(ip.c_str());
+    appendWebLog("web", String("HOST-IP: ") + String(hostReportedIp));
+    sendWifiWebApiHeaders();
+    wifiWebSendGuardedString(200, "text/plain", "ACK:HOSTIP_OK\n");
+    recordWifiWebHandlerDt(startedMs, wifiWebCommandMaxDtMs);
+}
+
 static void handleWifiWebLog()
 {
     unsigned long startedMs = millis();
@@ -1858,6 +2028,8 @@ static bool isWifiWebUpdateAuthOk()
 // 非 static：updateWifiOta()（WifiOta.cpp）的空闲超时兜底也要调用。
 void resetOtaAfterFailedUpload()
 {
+    // 失败/中止后恢复空闲闪烁，避免 OTA 故障灯效停在最后一色（红/绿/蓝常亮）。
+    stopLedOtaGlitch();
     // 确保 Update 对象不会卡在 running 状态，否则后续 Update.begin() 会报
     // "already running" 而彻底拒绝新的 OTA 请求。
     if (Update.isRunning()) {
@@ -2134,6 +2306,7 @@ void setupWebConsoleServer()
     wifiWebServer.on("/api/wifi-sta/history", HTTP_GET, handleWifiWebStaHistory);
     wifiWebServer.on("/api/wifi-sta/history/delete", HTTP_POST, handleWifiWebStaHistoryDelete);
     wifiWebServer.on("/api/host-wifi-status", HTTP_GET, handleWifiWebHostWifiStatus);
+    wifiWebServer.on("/api/hostip", HTTP_POST, handleWifiWebHostIpSet);
     wifiWebServer.on("/api/judge-config", HTTP_GET, handleWifiWebJudgeConfig);
     wifiWebServer.on("/api/judge-config", HTTP_POST, handleWifiWebJudgeConfigSet);
     wifiWebServer.on("/api/judge-config/reset", HTTP_POST, handleWifiWebJudgeConfigReset);
@@ -2141,6 +2314,8 @@ void setupWebConsoleServer()
     wifiWebServer.on("/api/mute", HTTP_POST, handleWifiWebMuteSet);
     wifiWebServer.on("/api/language", HTTP_GET, handleWifiWebLanguageGet);
     wifiWebServer.on("/api/language", HTTP_POST, handleWifiWebLanguageSet);
+    wifiWebServer.on("/api/led-blink", HTTP_GET, handleWifiWebLedBlinkGet);
+    wifiWebServer.on("/api/led-blink", HTTP_POST, handleWifiWebLedBlinkSet);
     wifiWebServer.on("/api/drift-config", HTTP_GET, handleWifiWebDriftConfig);
     wifiWebServer.on("/api/drift-config", HTTP_POST, handleWifiWebDriftConfigSet);
     wifiWebServer.on("/api/drift-config/reset", HTTP_POST, handleWifiWebDriftConfigReset);
@@ -2151,6 +2326,9 @@ void setupWebConsoleServer()
     wifiWebServer.onNotFound(handleWifiWebCaptivePortalNotFound);
     // Load the persisted Web UI language preference once at server init (default: auto)
     loadWebUiLanguagePreference();
+    // 恢复上位机上报的局域网 IP（Issue #270）：重启后 DC 顶栏 Donkey /
+    // DonkeyDrifter 链接首屏即用 IP，不等下一次 30s 周期上报
+    loadHostReportedIpPreference();
     wifiWebServer.begin();
 #if WIFI_WEB_TASK_ENABLED
     // v1.10.17：在 server.begin() 之后创建驱动任务，保证路由注册与监听先就绪。

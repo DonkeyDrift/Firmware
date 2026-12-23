@@ -27,8 +27,12 @@ extern char hostWifiStatus[32];
 extern char hostWifiSsid[40];
 extern char hostWifiIp[20];
 extern char hostWifiError[80];
-extern char hostReportedIp[20];
-extern unsigned long hostReportedIpMs;
+
+#include "HostIp.h"
+
+// 统一入口：校验 IPv4 后更新 hostReportedIp/hostReportedIpMs，值变化时
+// 持久化 NVS（Serial2 HOSTIP 帧与 WiFi /api/hostip 共用，Issue #270）
+void setHostReportedIp(const char* ip);
 
 // Register all HTTP routes for the Web Console and start the WebServer.
 // v1.10.17 起：本函数末尾同时创建 wifi_web 任务驱动 handleClient()（创建失败

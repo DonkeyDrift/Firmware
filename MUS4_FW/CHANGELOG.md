@@ -1,3 +1,128 @@
+## 2026-12-13 v1.10.46
+
+- fix(cloud): HTTP 中继与 HTTPS 直连分别使用 WiFiClient / WiFiClientSecure（Issue #274 / DonkeyDrift#734）
+  - v1.10.45 中继仍返回 -1：普通 HTTP 也错误复用了 WiFiClientSecure。改为基类指针按 URL 选择客户端——`http://` 使用 plainClient，HTTPS 才使用 secure client；POST 后统一 stop 释放。
+  - TLS 错误诊断仅在 HTTPS 路径启用；HTTP 中继不再承担 TLS 状态与内存语义。
+  - `BuildInfo.h`：版本升至 v1.10.46；新增 plainClient/activeClient 契约断言，全量测试与 boardB 编译验证。
+  - 实车验证：HTTP OTA 后 v1.10.46 正常运行，日志 `POST /report -> 200`、网页 ESP32 在线；Linux WebSocket 实测 rc_mode=0、rc_park=1，IMU 含真实非零数据。
+
+## 2026-12-13 v1.10.45
+
+- fix(cloud): ESP32 改用 host_ip 局域网 HTTP 中继，规避 TLS/HTTP 内存峰值（Issue #274 / DonkeyDrift#734）
+  - v1.10.44 在 Netlify 与 Cloudflare 均复现上报 -1，底层 tls_error=0，且 PANIC/TASK_WDT 前内存水位降至数百字节；两次切回旧槽后改走中继架构，不再继续调 TLS 参数。
+  - `HostIp.h/.cpp`：把 hostReportedIp/hostReportedIpMs 移到 mus4_core 共享，保留现有 Serial2 与 NVS/DHCP 跟随；WebConsoleServer 引用同一组状态。
+  - `CloudReporter.cpp`：优先使用 `http://<host_ip>:8090/api/findcar/relay/report`，无主机信息时才直连 Cloudflare HTTPS；`report armed` 输出实际 URL；保留重试/退避与 TLS 错误诊断。
+  - `BuildInfo.h`：版本升至 v1.10.45；新增 host_ip 中继与 TLS 诊断契约测试。
+  - 验收门槛：launcher 中继 200、ESP32 `POST /report -> 200`、网页 ESP32 在线、Linux RC/park/IMU 正常；失败立即回退旧槽。
+
+## 2026-12-13 v1.10.44
+
+- fix(cloud): Find DKC 车载 API 改用 ESP32 已验证兼容的 Cloudflare Pages Functions（Issue #274）
+  - v1.10.43 实测 Netlify `POST /report -> -1` 并出现 TASK_WDT，已切回旧槽；本版不再继续猜测 TLS 参数，恢复原固件已验证的 Cloudflare HTTPS 路径。
+  - `FirmwareConfig.h`、`WirelessSecrets.example.h`：默认上报地址改为 `https://find-dkc-eok.pages.dev/report`；GitHub Pages 固定网页保持不变，Cloudflare 只提供 API 与 KV。
+  - `BuildInfo.h`：版本升至 v1.10.44；功能测试与文档同步。
+  - 验收门槛：boardB 编译后 OTA，必须实测 `POST /report -> 200`、网页 ESP32 在线、Linux RC/park/IMU 正常；失败立即回退旧槽。
+
+## 2026-12-12 v1.10.43
+
+- feat(cloud): Find DKC 恢复车载心跳并迁移到 GitHub Pages 配套 Netlify API（Issue #272）
+  - 用户需求：打开固定公网网址即可查到附近 Donkey Car / DonkeyDrift 并直接进入控制台，无需先知道 IP。
+  - `FirmwareConfig.h`：重新启用 `ENABLE_CLOUD_REPORT`；默认上报地址改为 `https://find-dkc-api.netlify.app/report`。新 API 使用 Functions + 强一致 Blobs，保留原有 `/report` 协议、同网络过滤与在线窗口。
+  - `WirelessSecrets.example.h`、CloudReporter 注释、库说明和串口功能文档同步新地址；本地 `CLOUD_REPORT_URL` 覆盖能力保留。
+  - `BuildInfo.h`：版本升至 v1.10.43；功能标志测试改为默认启用与新地址，并继续约束干净 worktree 可编译上报能力。
+  - 验证：新测试在旧配置上失败，修改后通过；固件全量 494 passed + 1 skipped + 31 subtests；boardB 编译通过，`MUS4_FW_boardB.bin` 实测含 v1.10.43 与新 API、不含旧上报地址。实车 OTA 结果在合并前补齐。
+
+## 2026-12-11 v1.10.42
+
+- fix(DC): Donkey/DonkeyDrifter 入口 host_ip 持久化 NVS，重启后首屏即用 IP 链接（Issue #270）
+  - 背景：用户从 Drifter Console 顶栏点 Donkey/DonkeyDrifter 打不开，浏览器报 “This site can’t be reached”。入口默认 href 是 `http://tony007.local:8090/...`，仅当 `/api/status` 有合法 `host_ip` 才改写为 IP（#262）；`hostReportedIp` 此前仅存 RAM，ESP32 重启清零，上位机 30s 上报到达前存在 mDNS 失效窗口，不支持 mDNS 的客户端（Windows/Android）直接打不开。
+  - `libraries/mus4_web/src/WebConsoleServer.cpp`：新增 `loadHostReportedIpPreference()` / `saveHostReportedIpPreference()`（NVS 命名空间 `webui`、键 `hostip`，与 lang/ledblink 同模式）；新增统一入口 `setHostReportedIp(const char*)`——校验 IPv4 → 更新 RAM → 值未变不写 NVS（防 30s 周期上报磨损）；`setupWebConsoleServer()` 启动时恢复，`host_ip_age_s` 从本次启动起算；WiFi `/api/hostip` 改走统一入口。
+  - `MUS4_FW.ino`：Serial2 `HOSTIP|<ipv4>` 帧解析改走 `setHostReportedIp`，删除块内冗余 extern。
+  - `libraries/mus4_web/src/WebConsoleServer.h`：导出 `setHostReportedIp` 声明。
+  - `libraries/mus4_core/src/BuildInfo.h`：版本升至 v1.10.42。
+  - `tests/test_firmware_feature_flags.py`：版本断言升至 v1.10.42；host_ip 通道断言更新为统一入口与 NVS 持久化；CHANGELOG 链补 v1.10.42。
+  - 验证：`python3 -m pytest MUS4_FW/tests/` 全绿；boardB 编译见 PR CI 与本机编译记录；实车验证（Tony 车 boardB）待 TONY007/ESP32 恢复在线后补：重启 ESP32 后立即打开 DC，顶栏链接即 IP、点击直达。
+
+## 2026-12-10 v1.10.41
+
+- refactor(DC): 精简 Drifter Console 页面文案——无信息量的长说明压成短句（文案类重构，直接处理）
+  - `libraries/mus4_web/src/WebConsoleAssets.h` 与 `webui/index.html` / `webui/app.js`（前端开发副本同步）：`dev.body`、`wifi.apNotice`、`wifi.staNotice`、`wifi.staConnecting`、`wifi.handoffHint`、`wifi.failureAdvice`、`error.joystickInvalidRange`、`terminal.unknownIp` 精简为短句，zh/en 同步。
+  - `tests/test_firmware_feature_flags.py`：三处文案断言随新文案更新；版本断言升至 v1.10.41。
+  - `libraries/mus4_core/src/BuildInfo.h`：版本升至 v1.10.41。
+  - 验证：`python3 -m pytest MUS4_FW/tests/` 494 passed + 1 skipped（31 subtests）；boardB 编译验证见 PR CI。
+
+## 2026-12-10 v1.10.40
+
+- fix(DC): 移除 DC 页面顶栏 AI 工具入口——Kimi Code Web / ZCode / DeepSeek Harness（Issue #267）
+  - `libraries/mus4_web/src/WebConsoleAssets.h`：headerRow 删除 #openKimiCodeWebBtn / #openZCodeBtn / #openDshBtn 三个 .navTabWeak 按钮、对应 JS（openKimiCodeWeb / openDsh / openZCode 与 zcode 远控链接函数）与 zh/en i18n 词条（button.openKimiCodeWeb*、toast.kimiCodeWeb*、button.openDsh*、toast.dsh*、button.openZCode、zcode.remote*）；`.navTabWeak` 弱化标签 CSS 一并删除；Donkey / DonkeyDrifter 入口、OTA、DEV 等其余顶栏元素保留。
+  - `webui/index.html` / `webui/app.js` / `webui/styles.css`：前端开发副本同步移除。
+  - `tests/test_firmware_feature_flags.py`：顶栏入口与响应式布局断言更新为「AI 工具入口整体移除」；删除 `tests/test_zcode_remote_node.py` 与 `tests/zcode_remote_url.test.mjs`（zcode 远控链接行为测试随功能移除）。
+  - `libraries/mus4_core/src/BuildInfo.h`：版本升至 v1.10.40。
+  - 验证：`python3 -m pytest MUS4_FW/tests/` 494 passed + 1 skipped（含 node 行为测试包装）；boardB 编译验证见 PR CI 与本机编译记录。
+
+## 2026-12-10（不升版本：仅构建工具脚本，固件产物与 BuildInfo.h 不变）
+
+- fix(arduino-cli): 命令超时分支 `spinner.__exit__` 引用未绑定的 `e`——超时必抛 NameError（Issue #264）
+  - `MUS4_FW/arduino-cli.py`：`except subprocess.TimeoutExpired:` 补 `as e`。此前任何带 spinner 的编译/上传/OTA 命令超时，都会在 `type(e)` 处抛 `NameError: name 'e' is not defined`，掩盖本应返回的 `(False, "Timeout")`，spinner 也无法正常退出。
+  - 验证：`python3 -m py_compile MUS4_FW/arduino-cli.py` 通过；AST 断言 TimeoutExpired 分支已绑定 e；pyflakes 无新增 undefined name。本次不改固件源码，无需 OTA 刷车。
+
+## 2026-12-06 v1.10.39
+
+- fix(DC): LED 红/绿/蓝分段填满外层胶囊（Issue #261）
+  - `libraries/mus4_web/src/WebConsoleAssets.h`：`#ledBlinkTabs` 去掉 `padding:4px 2px` 与内嵌 `box-shadow`，增加 `overflow:hidden`；按钮 `height:24px` → `height:100%`，分段填满 34px 外层胶囊（内容高 32px），文字仍 flex 居中；保留 2px 分段缝和选中连体。
+  - `WebConsoleAssets.h`：`_applyLauncherStatus` 解析到合法 `host_ip` 后同步顶栏 `Donkey`/`DonkeyDrifter` 链接为 `http://<host_ip>:8090/...`，mDNS 解析失败时仍可打开 launcher；无上报/非法 IP/0.0.0.0 时保持 `tony007.local` 默认（Issue #262）。
+  - `tests/test_firmware_feature_flags.py`：更新胶囊填满断言；版本断言升至 v1.10.39。
+
+## 2026-12-06 v1.10.38
+
+- feat(WebConsole): 恢复 DC 顶栏 LED 闪烁颜色 RGB 切换按钮（Issue #256）
+  - `libraries/mus4_core/src/LedBlinkPreference.h/.cpp`：恢复 NVS 持久化（命名空间 `webui`、键 `ledblink`，UChar 0-7，缺省 7 三色全选），恢复 `loadLedBlinkPreference()` / `saveLedBlinkPreference()` / `getLedBlinkMask()`。
+  - `MUS4_FW.ino`：恢复 include 与 `setup()` 中的 `loadLedBlinkPreference()`。
+  - `libraries/mus4_web/src/WebConsoleServer.cpp`：恢复 GET/POST `/api/led-blink`（错误路径与 `/api/mute` 同款）。
+  - `libraries/mus4_web/src/WebConsoleAssets.h`：顶栏静音键右、主题键左恢复 `#ledBlinkTabs` 红/绿/蓝三选胶囊；选中色走 `--bad`/`--ok`/`--accentFill`，深浅主题自适应，相邻选中由 JS 连体；读写 `/api/led-blink`，重启保持。按钮内文字改为 flex 垂直/水平居中；点击/键盘聚焦不再显示蓝色 accent 方框。
+  - `libraries/mus4_web/src/WebConsoleServer.cpp`：`resetOtaAfterFailedUpload()` 停止 OTA 故障灯效，避免上传失败/中止后停在最后一色（红色常亮），恢复空闲闪烁。
+  - `tests/test_firmware_feature_flags.py`：恢复 LED 顶栏/接口/NVS/响应式 order 断言；新增去蓝框、文字居中与失败清理断言；版本断言升至 v1.10.38。
+
+## 2026-12-06 v1.10.37
+
+- fix(DC): 控制台 UI 回调——按钮 8px 圆角、终端目标选择器与标签几何（Issue #258）
+  - `libraries/mus4_web/src/WebConsoleAssets.h`（仅 `WIFI_WEB_CONSOLE_HTML`）：`html:root button` 圆角 `9999px` → `8px`（回到 v1.10.5 方角），`RC 通道`/`状态详情` 折叠头、`手柄校准`/`漂移设置`、终端标签与 iconButton 一并回退；顶栏圆形按钮保持胶囊。
+  - 目标选择器文案「串口」→「终端」（en `Terminal`，value 仍 `serial`）；改自绘 10×6 chevron，`padding:8px 26px 8px 8px` + `background-position:right 8px center`，右侧留白与左侧内边距对称。
+  - `#cmdTarget` 获得焦点不再显示 accent 蓝色描边，改为中性 `--ink4` 边框提示（键盘焦点仍可见）。
+  - `#termTabs`/`.termTab` 改 `align-self:stretch`，标签高度随工具行拉伸到与左侧 select 等高（不再固定 22px）。
+- fix(DC): 终端标签 × 关闭失效——`.termTab::after` 44pt 命中区覆盖 `.termTabClose`，点 × 实际命中外层标签只切选中（Issue #259）
+  - `WebConsoleAssets.h`：`.termTabClose` 增加 `z-index:1`（已有 `position:relative`），不改 JS/DOM、不删 44pt 命中区、不动 `termList.length<=1` 保底守卫；鼠标/触屏点 × 恢复关闭。
+  - `tests/test_firmware_feature_flags.py`：新增 `z-index:1`、`#cmdTarget`、`#termTabs`/`.termTab`、console 8px 圆角契约断言；版本断言升至 v1.10.37。
+  - 验证：pytest 全量 494 passed / 1 skipped / 31 subtests；`test_web_console_fixes_node.py` 1 passed；浏览器 1440×1000 与 390×844、深/浅色核对：折叠头/按钮/标签 8px、select 文案「终端」、select 与标签均 34.5px 等高、focus outline none、`elementFromPoint` 关闭钮返回 `termTabClose` 且点击 `termList` 3→2。PR CI 编译 boardA/boardB；实车 boardB OTA 与 `rc_mode`/`rc_park`/IMU 验证待设备在线执行。
+
+## 2026-12-05 v1.10.36
+
+- fix(web): 中点/油门上下限快捷操作固定走 `target=web`（Issue #254 根因二）
+  - `libraries/mus4_web/src/WebConsoleAssets.h` / `webui/index.html` / `webui/app.js`：新增 `sendWebCmd()`，SERVO_MID/MOTOR_MID/THROTTLE_MIN/THROTTLE_MAX 一律 POST `/api/cmd?target=web`，不再跟随 `#cmdTarget`（默认 serial）。此前这些命令被转发到 Serial2，固件不处理，表现为调了没反应。
+  - `tests/test_firmware_feature_flags.py`：新增快捷命令 target=web 断言；版本断言升至 v1.10.36。
+
+## 2026-12-05 v1.10.35
+
+- fix(web): 油门上下限滑条拖动期间不被状态回写覆盖（Issue #254）
+  - `libraries/mus4_web/src/WebConsoleAssets.h` / `webui/index.html` / `webui/app.js`：范围滑块 `input` 仅预览数字框并标记编辑状态，`change`（松手）才提交 `THROTTLE_MIN/MAX`；`updateState()` 在拖动或焦点位于滑块时跳过 `value/min/max` 回写，避免每 200ms 覆盖用户拖动值导致“拖不动”。
+  - `tests/test_firmware_feature_flags.py`：新增滑块预览/松手提交/回写锁断言；版本断言升至 v1.10.35。
+  - 说明：中点 Set 与数字输入提交路径不变；DEV/AUTH 权限语义不变。
+
+## 2026-12-04 v1.10.34
+
+- fix(web): DC 的 Donkey / DonkeyDrifter 入口改用稳定 mDNS 主机名 + noreferrer（Issue #252 续）
+  - `libraries/mus4_web/src/WebConsoleAssets.h` / `webui/index.html` / `webui/app.js`：入口 href 从硬编码 `192.168.3.41` 改为 `http://tony007.local:8090/` 与 `http://tony007.local:8090/launch/drive`，并加 `rel="noopener noreferrer"` 让浏览器不发送跨站 Referer；移除 `_applyLauncherStatus` 对这两个按钮 href 的 host_ip 覆写（host_ip 仍用于 Network 卡片/其他入口）。
+  - 背景：launcher 的访问令牌 Cookie 绑定 origin（IP 变化即丢失，DC 打开 8090 会落 401）；稳定 mDNS origin + 无 Referer 的顶层导航让 Cookie 在主机 IP 变化后继续有效。
+  - 测试同步：版本断言 v1.10.34；新增 mDNS 入口、noreferrer、按钮 href 不被 host_ip 覆写断言。
+  - 验证：固件全量测试/编译/OTA 后由浏览器实测。
+
+## 2026-12-04 v1.10.33
+
+- feat(wifi): 新增 WiFi 主机 IP 上报接口 `POST /api/hostip`（Issue #252）
+  - `libraries/mus4_web/src/WebConsoleServer.cpp`：新增 `handleWifiWebHostIpSet`，接收 `?ip=<ipv4>&key=donkey-hostip`，严格校验后写入既有 `hostReportedIp`/`hostReportedIpMs`；固定 query key 作轻量门禁。`/api/status` 的 `host_ip`/`host_ip_age_s` 与 Serial2 HOSTIP 帧共用同一状态，DC 的 DonkeyDrifter 按钮随主机 IP 自动更新。
+  - `tests/test_firmware_feature_flags.py`：新增接口注册、IPv4 校验、请求头门禁、ACK/NACK 契约断言；版本断言更新到 v1.10.32。
+  - 设计取舍：不启用 mDNS（保留 `DISABLE_WIFI_NAME_DISCOVERY`，避免弱 Wi-Fi 下多播查询/周期重启引发 WS 断连回归）；Linux launcher 通过局域网扫描发现 ESP32 后上报，主机 IP 变化时 30 秒内自动跟随。
+
 ## 2026-12-01 v1.10.30
 
 - diag(ota): 增加一次性 TCP 443/80 连通性探测（Issue #222 续）——v1.10.29 复用云端 worker 后 Web/WDT 恢复正常、worker 栈高水位 3.8KB，但 TLS 仍失败；DNS 已确认成功，需区分路由器禁止出站与 TLS/堆问题

@@ -61,6 +61,28 @@ bool parsePilotCommandLine(const String& line, int* throttle, int* steering, int
     return parseAndValidateCommand(line, throttle, steering);
 }
 
+static bool isSignedInteger(const String& value)
+{
+    if (value.length() == 0)
+    {
+        return false;
+    }
+    unsigned int i = (value.charAt(0) == '-' || value.charAt(0) == '+') ? 1 : 0;
+    if (i >= value.length())
+    {
+        return false;
+    }
+    for (; i < value.length(); ++i)
+    {
+        char c = value.charAt(i);
+        if (c < '0' || c > '9')
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool parseAndValidateCommand(String cmd, int* throttle, int* steering)
 {
     int colonIndex = cmd.indexOf(':');
@@ -72,6 +94,12 @@ bool parseAndValidateCommand(String cmd, int* throttle, int* steering)
     String throttleStr = cmd.substring(0, colonIndex);
     String steeringStr = cmd.substring(colonIndex + 1);
 
+    // String::toInt() returns 0 for non-numeric text; without this check a
+    // garbage frame would command neutral output and refresh the failsafe.
+    if (!isSignedInteger(throttleStr) || !isSignedInteger(steeringStr))
+    {
+        return false;
+    }
     int t = throttleStr.toInt();
     int s = steeringStr.toInt();
 

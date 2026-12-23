@@ -18,7 +18,10 @@ bool I2CRead(uint8_t Address, uint8_t Register, uint8_t Nbytes, uint8_t *Data)
     // Read Nbytes
     Wire.requestFrom(Address, Nbytes);
     uint8_t index = 0;
-    while (Wire.available())
+    // A bus glitch can make the slave return more bytes than requested;
+    // without the bound this overwrites the caller's buffer (e.g. 2-byte
+    // data[] in I2CReadValue).
+    while (Wire.available() && index < Nbytes)
     {
         Data[index++] = Wire.read();
     }

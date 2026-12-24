@@ -287,10 +287,17 @@ def authenticate_wireless_command(line, password):
 
 
 class WirelessLineBuffer:
+    """镜像 SerialBuf 行读取语义（SerialLineReader.cpp 与 TCP 控制台行缓冲）。
+
+    超长行在溢出后整行丢弃直到 '\\n'，不输出截断前缀也不执行尾巴片段；
+    overflowed 对应当前行是否处于溢出状态，dropped_lines 累计丢弃的超长行数。
+    """
+
     def __init__(self, max_length=255):
         self.max_length = max_length
         self._buffer = []
         self.overflowed = False
+        self.dropped_lines = 0
 
     def feed(self, text):
         lines = []
@@ -298,13 +305,21 @@ class WirelessLineBuffer:
             if char == "\r":
                 continue
             if char == "\n":
+                if self.overflowed:
+                    self._buffer = []
+                    self.overflowed = False
+                    continue
                 lines.append("".join(self._buffer))
                 self._buffer = []
+                continue
+            if self.overflowed:
                 continue
             if len(self._buffer) < self.max_length:
                 self._buffer.append(char)
             else:
+                self._buffer = []
                 self.overflowed = True
+                self.dropped_lines += 1
         return lines
 
 

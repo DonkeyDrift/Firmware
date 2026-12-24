@@ -27,6 +27,13 @@ void readSerialBuf(HardwareSerial& ser, SerialBuf& sb)
         if (c == '\r') continue;
         if (c == '\n')
         {
+            if (sb.overflow)
+            {
+                // 超长行整行丢弃，绝不把溢出后的尾巴片段当成独立命令派发
+                sb.len = 0;
+                sb.overflow = false;
+                continue;
+            }
             sb.buf[sb.len] = 0;
             String line = String(sb.buf);
 #ifdef ENABLE_WIFI_CONSOLE
@@ -47,6 +54,11 @@ void readSerialBuf(HardwareSerial& ser, SerialBuf& sb)
         }
         else
         {
+            if (sb.overflow)
+            {
+                // 已溢出的行后续字节全部丢弃，直到下一个 '\n' 复位
+                continue;
+            }
             if (sb.len < sizeof(sb.buf)-1)
             {
                 sb.buf[sb.len++] = (char)c;
@@ -55,6 +67,7 @@ void readSerialBuf(HardwareSerial& ser, SerialBuf& sb)
             {
                 sb.len = 0;
                 sb.overflow = true;
+                serialBufIncrementErrors(sb);
             }
         }
     }

@@ -135,15 +135,29 @@ class TestWirelessConsolePolicy(unittest.TestCase):
         self.assertFalse(POLICY.should_emit_serial1_telemetry(ota_window_open=False, ota_in_progress=True))
         self.assertFalse(POLICY.should_emit_serial1_telemetry(ota_window_open=True, ota_in_progress=True))
 
-    def test_line_buffer_emits_complete_lines_and_tracks_overflow(self):
+    def test_line_buffer_drops_overlong_line_without_emitting_tail_and_recovers(self):
         buffer = POLICY.WirelessLineBuffer(max_length=8)
 
         self.assertEqual(buffer.feed("ABC"), [])
         self.assertEqual(buffer.feed("\r\nDEF\n"), ["ABC", "DEF"])
         self.assertFalse(buffer.overflowed)
+        self.assertEqual(buffer.dropped_lines, 0)
 
-        self.assertEqual(buffer.feed("123456789\n"), ["12345678"])
-        self.assertTrue(buffer.overflowed)
+        # 超长行整行丢弃：既不输出截断前缀 "12345678"，也不把尾巴 "9" 当成新行
+        self.assertEqual(buffer.feed("123456789\n"), [])
+        self.assertFalse(buffer.overflowed)
+        self.assertEqual(buffer.dropped_lines, 1)
+
+        # 跨 chunk 的超长行：恰好填满 8 字节尚未溢出，第 9 字节触发溢出后尾巴全丢
+        self.assertEqual(buffer.feed("xxxxxxxx"), [])
+        self.assertFalse(buffer.overflowed)
+        self.assertEqual(buffer.feed("y50:30\n"), [])
+        self.assertFalse(buffer.overflowed)
+        self.assertEqual(buffer.dropped_lines, 2)
+
+        # 紧随其后的正常行正常解析，且正常行不增加丢弃计数
+        self.assertEqual(buffer.feed("50:30\nOK\r\n"), ["50:30", "OK"])
+        self.assertEqual(buffer.dropped_lines, 2)
 
     def test_describes_wifi_dual_mode_with_ap_always_available(self):
         self.assertEqual(

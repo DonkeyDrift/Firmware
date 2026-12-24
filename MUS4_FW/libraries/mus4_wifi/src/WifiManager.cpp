@@ -1473,6 +1473,13 @@ void updateWifiConsole()
         if (c < 0) break;
         if (c == '\r') continue;
         if (c == '\n') {
+            if (wifiConsoleBuf.overflow) {
+                // 超长行整行丢弃：溢出时已计 1 次错误，这里每条超长行只回一次 NACK 并复位
+                wifiConsoleBuf.len = 0;
+                wifiConsoleBuf.overflow = false;
+                wifiConsoleClient.println("NACK:OVERFLOW");
+                continue;
+            }
             wifiConsoleBuf.buf[wifiConsoleBuf.len] = 0;
             String line = String(wifiConsoleBuf.buf);
             line.trim();
@@ -1485,13 +1492,15 @@ void updateWifiConsole()
             wifiConsoleBuf.len = 0;
             wifiConsoleBuf.overflow = false;
         } else {
+            if (wifiConsoleBuf.overflow) {
+                continue;
+            }
             if (wifiConsoleBuf.len < sizeof(wifiConsoleBuf.buf) - 1) {
                 wifiConsoleBuf.buf[wifiConsoleBuf.len++] = (char)c;
             } else {
                 wifiConsoleBuf.len = 0;
                 wifiConsoleBuf.overflow = true;
                 serialBufIncrementErrors(wifiConsoleBuf);
-                wifiConsoleClient.println("NACK:OVERFLOW");
             }
         }
     }

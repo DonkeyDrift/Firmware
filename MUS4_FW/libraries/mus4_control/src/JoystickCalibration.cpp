@@ -115,7 +115,12 @@ int mapJoystickAxis(int16_t pwm,
                     int16_t default_mid,
                     int16_t default_max)
 {
-    if (!enabled) {
+    // 兜底防止 map() 分母为 0（整数除零在 ESP32 上会触发硬件异常重启）：
+    // 默认区间自身异常或传入校准区间未通过校验时，回退到安全的默认三段映射。
+    if (default_min == default_mid || default_mid == default_max) {
+        return 0;
+    }
+    if (!enabled || !validateJoystickCalibration(cal)) {
         // 非校准路径同样使用三段式映射，将 default_mid 作为物理中点。
         // 之前仅用 map(pwm, default_min, default_max, -100, 100) 会将中点
         // 隐式定在 (min+max)/2，与 default_mid 不一致时产生中心偏移。
@@ -153,6 +158,21 @@ bool validateJoystickCalibration(const AxisCalibration& axis)
     return true;
 }
 
+static void sanitizeLoadedAxis(AxisCalibration& axis, bool& enabledFlag,
+                               int16_t default_min, int16_t default_mid, int16_t default_max)
+{
+    if (!enabledFlag) {
+        return;
+    }
+    if (!validateJoystickCalibration(axis)) {
+        axis.min_pwm = default_min;
+        axis.mid_pwm = default_mid;
+        axis.max_pwm = default_max;
+        enabledFlag = false;
+        mus4LogLine("cal", "joystick load: invalid stored calibration, fallback to defaults");
+    }
+}
+
 void loadJoystickCalibration()
 {
     joystick_cal.steering.min_pwm = RC_STEERING_MIN;
@@ -187,6 +207,8 @@ void loadJoystickCalibration()
             joystick_cal.steering.mid_pwm = (int16_t)prefs().getShort(MUS4_PREF_STEER_MID_KEY, RC_STEERING_MID);
             joystick_cal.steering.max_pwm = (int16_t)prefs().getShort(MUS4_PREF_STEER_MAX_KEY, RC_STEERING_MAX);
         }
+        sanitizeLoadedAxis(joystick_cal.steering, joystick_cal.steering_enabled,
+                           RC_STEERING_MIN, RC_STEERING_MID, RC_STEERING_MAX);
         prefs().end();
         saveJoystickCalibration();
         // 此分支迁移保存后提前 return，不会走到函数末尾的限幅加载；
@@ -204,6 +226,10 @@ void loadJoystickCalibration()
         }
     }
 
+    sanitizeLoadedAxis(joystick_cal.steering, joystick_cal.steering_enabled,
+                       RC_STEERING_MIN, RC_STEERING_MID, RC_STEERING_MAX);
+    sanitizeLoadedAxis(joystick_cal.throttle, joystick_cal.throttle_enabled,
+                       RC_THROTTLE_MIN, RC_THROTTLE_MID, RC_THROTTLE_MAX);
     prefs().end();
 
     // 油门输出限幅独立于校准 enable 标志，始终加载

@@ -68,18 +68,16 @@ static bool handleJoystickSave(Print& out)
 
 static bool handleJoystickRetry(Print& out)
 {
-    if (joystick_cal_state == JoystickCalState::DONE || joystick_cal_state == JoystickCalState::MINMAX) {
-        joystick_cal_state = JoystickCalState::CENTERING;
-        joystick_cal_stage_start_ms = millis();
-        joystick_cal_temp_min[0] = INT16_MAX;
-        joystick_cal_temp_min[1] = INT16_MAX;
-        joystick_cal_temp_max[0] = INT16_MIN;
-        joystick_cal_temp_max[1] = INT16_MIN;
-        tui.log("[CAL] Retrying from center capture...");
-        out.println("ACK:JOYSTICK_RETRY");
-    } else {
+    if (joystick_cal_state != JoystickCalState::DONE && joystick_cal_state != JoystickCalState::MINMAX) {
         out.println("NACK:JOYSTICK_NOT_DONE");
+        return true;
     }
+    // 复用 startJoystickCalibration 的 Park 守卫与中心采样窗口复位，避免沿用旧样本/稳定计数
+    if (!startJoystickCalibration(out)) {
+        return true;
+    }
+    tui.log("[CAL] Retrying from center capture...");
+    out.println("ACK:JOYSTICK_RETRY");
     return true;
 }
 

@@ -65,5 +65,3 @@ def test_wifi_tcp_console_drops_overlong_line_and_sends_one_nack_per_line():
     nack_blocks = [blk for blk in overflow_blocks if "NACK:OVERFLOW" in blk]
     assert len(nack_blocks) == 1
     assert "wifiConsoleBuf.overflow = false;" in nack_blocks[0]
-
-
